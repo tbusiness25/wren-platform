@@ -5,6 +5,7 @@
 **Security (nursery, primary and secondary editions): please update**
 - Nothing under `/api` answers somebody who is not signed in, except sign-in itself, public pages and machines with their own proof (`src/middleware/signed-in-only.js`). Before this, points, clubs, trips, planning and who is in today answered anybody who could reach the address
 - A signed-in parent can only ask for what the parent pages use, for their own children (`src/middleware/school-parent-guard.js`). Before this, a parent's sign-in on the main address could read other children's records
+- Later the same day: a made-up signature in an address could get past the first rule above, and the parents' own address could still show another child's trips, points or consents. Both are closed. If you took a copy before this, please update
 - Uploads are scanned for viruses where a scanner is set up; dependencies updated
 
 **Children and families**

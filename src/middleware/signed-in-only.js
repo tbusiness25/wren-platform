@@ -7,11 +7,15 @@
  * parents, and the route's own checks for everybody.
  */
 const jwt = require('jsonwebtoken');
+const media = require('../lib/media-url');
 
 const OPEN = [
   /^\/auth(\/|$)/, /^\/public(\/|$)/, /^\/setup(\/|$)/,              // signing in; public pages; the first-run wizard (shuts itself after)
   /^\/(menus|food-menus)\/public(\/|$)/, /^\/(edition|build|frameworks)$/, /^\/push\/vapid-public-key$/,
-  /^\/survey\/(open\/[^/]+|active|permanent)(\/|$)/, /^\/permission-slips\/sign\/[^/]+$/,   // links sent out, each with its own code
+  // links sent out, each with its own code in it, which the route checks: a form to sign, a phone's calendar, a survey
+  /^\/survey\/(open\/[^/]+|active|permanent|render\/[^/]+|submit|submit-template)(\/|$)/, /^\/permission-slips\/sign\/[^/]+$/,
+  /^\/incidents\/sign\/[^/]+$/, /^\/doc-signing\/public\/[^/]+(\/(content|read|sign))?$/, /^\/funding\/declarations\/sign\/[^/]+$/,
+  /^\/contracts\/\d+\/sign$/, /^\/supervisions\/form\/[^/]+$/, /^\/calendar\/(child|class|family|school|staff)\/[^/]{16,}$/,
   /^\/secondary-parent\/(parent-login|parent-otp|parent-otp-verify)$/, /^\/secondary-student\/student-login$/,
   /^\/childrens-area(\/|$)/,   // a parent's link, then the child's PIN: its own two headers, checked on every route
   /^\/view-as\/(redeem|exit)$/,
@@ -25,7 +29,10 @@ module.exports = function signedInOnly(req, res, next) {
   if (req.method === 'OPTIONS' || OPEN.some((re) => re.test(p))) return next();
   const internal = req.headers['x-wren-internal'];
   if (internal && process.env.WREN_INTERNAL_TOKEN && internal === process.env.WREN_INTERNAL_TOKEN) return next();
-  if (req.query.sig && req.query.exp && req.query.uid != null) return next();   // a signed picture address: the route checks the signature
+  if (req.query.sig && media.verify(req).ok) return next();   // a signed address for a picture or a track. Checked here: many routes never look, so any made-up sig used to open them
+  const ticket = [req.query.token, req.query.k].find((x) => typeof x === 'string' && x.startsWith('mt_'));   // five minutes, one file, given to somebody signed in (src/lib/media-url.js)
+  if (ticket && (p === '/parents/oral-health/file' ? media.verifySessionToken(ticket, 'parents', 'oral:' + String(req.query.path || ''))
+    : media.SESSION_TOKEN_PATH_RE.test('/api' + p) && media.verifySessionToken(ticket, null, req.originalUrl))) return next();
   const h = String(req.headers.authorization || '');
   for (const t of [h.startsWith('Bearer ') ? h.slice(7) : null, req.headers['x-wren-token'], req.query.token, req.query.t]) {
     if (!t || typeof t !== 'string') continue;

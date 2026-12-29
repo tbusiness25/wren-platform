@@ -1,11 +1,10 @@
 'use strict';
 /**
  * 27 Dec 2026 for the school server; 29 Dec 2026 for the nursery, primary and secondary editions too: what a signed-in parent may ask for
- * on any address except the parents' own.
+ * on any address.
  *
- * The parents' address has a list of what is refused there. The other addresses had nothing, and those editions' parent pages
- * (/parent/…, /parent.html) are on the ordinary one, so a parent signed in there could read every child, every member of staff and every
- * observation by asking for it. Here it is the other way round: everything under /api is refused unless it is on the list below, and
+ * Only the parents' own address had a rule, and those editions' parent pages (/parent/…, /parent.html) are on the ordinary one, so a
+ * parent signed in there could read every child, every member of staff and every observation by asking for it. Here it is the other way round: everything under /api is refused unless it is on the list below, and
  * the list is what those pages ask for.
  *
  * own(req)  gives the child the request is about; it must be one of this parent's children.
@@ -30,6 +29,7 @@ const MAY = [
   ['GET', /^\/parents\/messages\/(\d+)$/, fromPath],
   ['POST', /^\/parents\/messages\/(\d+)$/, fromPath],
   ['GET', /^\/parents\/child\/(\d+)\/(?:diary|observations|invoices)$/, fromPath],
+  ['GET', /^\/parents\/(?:attendance|reports|invoices)\/(\d+)$/, fromPath],
   ['GET', /^\/payments\/(?:invoices|mandates|history)$/],
   ['POST', /^\/payments\/(?:stripe\/session|gocardless\/start)$/],
   ['GET', /^\/fee-items-parent\/(?:schedule|my-optouts)$/],
@@ -39,6 +39,12 @@ const MAY = [
   ['GET', /^\/secondary-parent\/parent\/(?:child|timetable|attendance|behaviour|homework|assessments|parents-evening|messages|invoices)$/],
   ['POST', /^\/secondary-parent\/parent\/(?:messages|parents-evening\/\d+)$/],
   ['DELETE', /^\/secondary-parent\/parent\/parents-evening\/\d+$/],
+  // booking a parents' evening, on each kind of school and in a nursery: every one finds the family from the sign-in, and a booking names their own child
+  ['GET', /^\/(?:(?:secondary-parent|school-parents-evening)\/parent\/pe-events|parents-evening-parent\/events)(?:\/\d+\/my-bookings)?$/],
+  ['POST', /^\/(?:(?:secondary-parent|school-parents-evening)\/parent\/pe-events|parents-evening-parent\/events)\/\d+\/(?:plan|book)$/],
+  ['GET', /^\/(?:(?:secondary-parent|school-parents-evening)\/parent\/pe-bookings|parents-evening-parent\/bookings)\/\d+\/ics$/],
+  ['PUT', /^\/(?:(?:secondary-parent|school-parents-evening)\/parent\/pe-bookings|parents-evening-parent\/bookings)\/\d+$/],
+  ['DELETE', /^\/(?:(?:secondary-parent|school-parents-evening)\/parent\/pe-bookings|parents-evening-parent\/bookings)\/\d+$/],
   // the children's area has its own sign-in (a parent link, then the child's PIN)
   ['GET', /^\/childrens-area\/(?:children|session|points|homework|reading-log|portfolio)$/],
   ['POST', /^\/childrens-area\/(?:parent-login|pin-setup|pin-verify|reading-log|homework\/\d+\/submit)$/],
@@ -55,6 +61,29 @@ const MAY = [
     return o && o.child_id;
   }],
 ];
+
+// 29 Dec 2026: the parents' own address. It had a list of what is refused there, so whatever nobody had thought of was open: on a demo school a parent
+// could read other pupils' trips, points, phonics, consents and parents' evening slots, and the whole register. Now it too is a list of what is
+// allowed: what the parents' app (editions/parents) asks for, and the lines above. Any child named in the address, the question or the body must be their own.
+const HERE = [
+  ['*', /^\/(?:auth|public|parents|app-lock|parent-app-feedback|payments|childrens-area|parents-evening-parent|school-parents-evening\/parent|secondary-parent\/parent)(?:\/|$)/],   // each finds the family from the sign-in
+  ['*', /^\/funding-declarations\/(?:template|\d+(?:\/(?:prefill|sign|status|print))?)$/],
+  ['GET', /^\/messages\/(?:threads|unread-count|thread\/\d+|attachment\/\d+\/[^/]+)$/], ['POST', /^\/messages\/(?:thread|thread\/\d+\/(?:reply|reply-photo|read))$/],   // the route looks whose thread it is
+  ['GET', /^\/observations\/photo\/[^/]+$/],   // the route looks whose child it is
+  ['GET', /^\/homework(?:\/\d+)?$/], ['POST', /^\/homework\/\d+\/(?:submit|acknowledge)$/],
+  ['GET', /^\/(?:edition|build|portal-map|planning\/(?:today|weekly)|primary-demo\/behaviour-recognition|calendar\/(?:child-token|parent-view|nursery-ical|pe-slot\/[^/]+|(?:child|family|school)\/[^/]+))$/],
+  ['GET', /^\/(?:menus|food-menus)\/public(?:\/|$)/], ['GET', /^\/(?:phonics\/parent|tour|gov-corpus|security\/external-test-result)(?:\/|$)/], ['POST', /^\/tour\/progress$/],
+  ['GET', /^\/survey\/(?:active|permanent|my-invites|render\/[^/]+|open\/[^/]+)$/], ['POST', /^\/survey\/(?:submit|submit-template|eylog-feedback)$/],
+  ['GET', /^\/notifications(?:\/unread(?:-count)?)?$/], ['POST', /^\/notifications\/(?:\d+\/(?:read|dismiss)|read-all|dismiss-all|push-subscribe|push-unsubscribe)$/], ['*', /^\/push(?:\/|$)/],
+  ['POST', /^\/(?:ai\/chat|feedback|analytics\/beacon|audit\/beacon|calendar\/family-link\/new)$/],
+];
+// every child a request names, wherever it names them
+function named(req, p) {
+  const said = [], b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const m = p.match(/\/(?:child|children|funding-declarations)\/(\d+)(?:\/|$)/) || p.match(/^\/parents\/(?:attendance|reports|invoices|messages)\/(\d+)(?:\/|$)/); if (m) said.push(m[1]);
+  for (const from of [req.query || {}, b]) for (const k of ['child_id', 'childId', 'pupil_id', 'pupilId', 'child_ids', 'childIds', 'pupil_ids', 'child', 'pupil']) if (from[k] !== undefined && from[k] !== null && from[k] !== '') said.push(...[].concat(from[k]).flatMap((x) => String(x).split(',')).filter((x) => /\d/.test(x) || typeof x !== 'string'));
+  return said;
+}
 
 // Every place a route may take a sign-in from. A cookie is not one: the shared routes do not read it, and a tablet that a parent once
 // used must still let staff sign in.
@@ -80,14 +109,16 @@ async function childrenOf(parent) {
 module.exports = async function schoolParentGuard(req, res, next) {
   const parent = parentOf(req);
   if (!parent) return next();
-  if (req._portal === 'parents') {   // has its own list, above this one; but homework came with every pupil's hand-ins and grades there too
-    if (req.method === 'GET' && /^\/homework(\/\d+)?\/?$/i.test(req.path)) {
-      try { const own = await childrenOf(parent), json = res.json.bind(res), mine = (h) => (h && Array.isArray(h.submissions) ? { ...h, submissions: h.submissions.filter((x) => own.has(Number(x.pupil_id))) } : h); res.json = (b) => json(Array.isArray(b) ? b.map(mine) : mine(b)); } catch (e) { return next(e); }
-    }
-    return next();
-  }
   const no = () => res.status(403).json({ error: 'not_for_parents', message: 'A parent sign-in can only be used for your own children.' });
   const p = req.path.length > 1 ? req.path.replace(/\/$/, '') : req.path, method = req.method === 'HEAD' ? 'GET' : req.method;
+  if (req._portal === 'parents' && HERE.some(([verb, re]) => (verb === '*' || verb === method) && re.test(p))) {   // the parents' app itself; anything not on its list goes on to the list below
+    try {
+      const own = await childrenOf(parent), said = named(req, p);
+      if (said.some((n) => !own.has(Number(n)))) return no();
+      if (method === 'GET' && p.startsWith('/homework')) { const json = res.json.bind(res), mine = (h) => (h && Array.isArray(h.submissions) ? { ...h, submissions: h.submissions.filter((x) => own.has(Number(x.pupil_id))) } : h); res.json = (b) => json(Array.isArray(b) ? b.map(mine) : mine(b)); }   // it comes with every pupil's hand-ins and grades
+      return next();
+    } catch (e) { console.error('[school-parent-guard]', e.message); return no(); }
+  }
   for (const [verb, re, about, trim] of MAY) {
     const m = verb === method && p.match(re);
     if (!m) continue;

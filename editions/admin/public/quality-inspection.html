@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- b685 (2026-12-01) — this page now lives in Quality and inspection → How ready are we (/roost/inspection-ready.html#tab=ready).
+     Opened on its own (an old link or bookmark) it goes there, keeping its query and #hash;
+     the tab loads it with ?embed=1 and it runs unchanged. Last standalone version: this file's .bak-b685-20261201 copy. -->
+<script data-b685-guard>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1'){var s=location.search.replace(/^\?/,'');location.replace("/roost/inspection-ready.html"+(s?'?'+s:'')+"#tab=ready"+(location.hash.length>1?'&h='+encodeURIComponent(location.hash.slice(1)):''));}}catch(e){}})();</script>
+<!-- b772 (18 Dec 2026) — Quality and inspection: the ONE "how ready are we" view and the self-evaluation on Ofsted's
+     renewed early years framework. Wren drafts each area from what the setting already records; leaders read, agree
+     or correct, and keep a short list of what to improve. Lives in Quality and inspection → How ready are we
+     (/roost/inspection-ready.html#tab=ready); opened on its own it goes there (b685 guard, added by scripts/b685/apply.js).
+     API: /api/quality (src/routes/quality.js). Colour tokens only. No inline handlers. -->
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="wren-edition" content="admin">
+<title>Quality and inspection — Wren Admin</title>
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script>
+<link rel="stylesheet" href="/css/wren-shell-v2.css">
+<link rel="stylesheet" href="/css/wren-quality.css?v=b772">
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js" defer></script>
+</head>
+<body>
+<div class="v2-page q-wrap" id="q-root">
+  <h1 class="page-title">🧭 Quality and inspection</h1>
+  <p class="q-sub">Where you think the nursery sits in each of Ofsted’s areas, what Wren’s records say, and the short list of what you are improving. Five minutes a month, not a folder.</p>
+  <div id="q-msg" role="status" aria-live="polite"></div>
+  <div id="q-view"><div class="q-panel"><p class="q-muted">Loading…</p></div></div>
+</div>
+
+<script>
+/* b772 — /api/quality. Every figure on this page is a count from the setting's own records. */
+const api = (u, o) => Wren.api(u, o);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+const errOf = e => (e && (e.message || e.error)) || 'Something went wrong.';
+const ukDate = s => { if (!s) return ''; const d = new Date(String(s).length === 10 ? s + 'T12:00:00' : s); return isNaN(d) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); };
+const say = (t, kind) => { $('q-msg').innerHTML = t ? `<div class="q-note ${kind || ''}">${esc(t)}</div>` : ''; };
+const TONE = { strong: 'strong', ok: 'ok', warn: 'warn', bad: 'bad' };
+const SAYS = { supports: 'Supports', weakens: 'Weakens', mixed: 'Mixed', neutral: 'For information', no_data: 'No data yet' };
+let R = null, A = null, STAFF = null, GAPS = [];
+
+const gradeTone = (grades, key) => TONE[(grades.find(g => g.key === key) || {}).tone] || '';
+const openLink = href => `<a href="${esc(href)}" target="_top">Open in Wren</a>`;
+
+/* ── the readiness view ─────────────────────────────────────────────────── */
+function leaderPill(a, f) {
+  if (!a.leader || !a.leader.grade) return '<span class="q-pill">Not decided yet</span>';
+  const grades = a.grade_type === 'met' ? f.safeguarding_grades : f.grades;
+  return `<span class="q-pill solid ${gradeTone(grades, a.leader.grade)}">${esc(a.leader.grade_label)}</span>`;
+}
+function draftPill(a, f) {
+  if (a.draft.check) return '<span class="q-pill draft warn">Points to check</span>';
+  if (a.draft.insufficient) return '<span class="q-pill draft warn">Not enough evidence yet</span>';
+  if (!a.draft.band) return '<span class="q-pill draft">Not enough recorded</span>';
+  const grades = a.grade_type === 'met' ? f.safeguarding_grades : f.grades;
+  return `<span class="q-pill draft ${gradeTone(grades, a.draft.band)}">${esc(a.draft.band_label)}</span>`;
+}
+function areaRow(a, f, first) {
+  const ev = a.evidence;
+  return `<li class="q-area ${first ? 'first' : ''}">
+    <div class="nmcell"><div class="nm">${a.icon} ${esc(a.label)}</div><div class="ev">${esc(a.plain)}</div></div>
+    <div><span class="k">Your view</span>${leaderPill(a, f)}${a.leader && a.leader.updated_at ? `<div class="ev">saved ${esc(ukDate(a.leader.updated_at))}</div>` : ''}</div>
+    <div><span class="k">Wren’s draft</span>${draftPill(a, f)}<div class="ev"><span class="q-up">${ev.supports}</span> support · <span class="q-down">${ev.weakens}</span> weaken${ev.no_data ? ` · ${ev.no_data} no data` : ''}</div></div>
+    <div class="go"><button class="q-btn" type="button" data-open="${esc(a.key)}">${a.leader && a.leader.grade ? 'Review' : 'Self-evaluate'}${a.actions_open ? ` · ${a.actions_open} action${a.actions_open === 1 ? '' : 's'}` : ''}</button></div>
+  </li>`;
+}
+function actionsTable(list, withArea) {
+  if (!list.length) return '<p class="q-muted">No improvement actions yet. Turn a gap into one from inside an area: it goes on the task list.</p>';
+  const lab = k => ((R && R.areas.find(a => a.key === k)) || {}).short || k || '';
+  return `<table class="q-t"><thead><tr><th>Action</th>${withArea ? '<th>Area</th>' : ''}<th>Why the gap exists</th><th>Who</th><th>Due</th><th>Status</th></tr></thead><tbody>${list.map(t => `
+    <tr><td class="wide" data-k="Action"><a href="/roost/tasks.html?task=${t.id}" target="_top">${esc(t.title)}</a> <span class="q-muted">#${t.id}</span></td>
+    ${withArea ? `<td data-k="Area">${esc(lab(t.area_key))}</td>` : ''}
+    <td data-k="Root cause">${t.root_cause ? esc(t.root_cause) : '<span class="q-muted">not written</span>'}</td>
+    <td data-k="Who">${esc(t.owner_name || '')}</td><td data-k="Due">${t.due_date ? esc(ukDate(t.due_date)) : '<span class="q-muted">no date</span>'}</td>
+    <td data-k="Status">${t.status === 'done' ? `<span class="q-pill strong">Done ${esc(ukDate(t.completed_on))}</span>` : t.overdue ? '<span class="q-pill bad">Overdue</span>' : '<span class="q-pill ok">Open</span>'}</td></tr>`).join('')}</tbody></table>`;
+}
+function guidanceBlock(g, tk) {
+  return `<details class="q-panel q-fold"><summary>How Ofsted grades, and what it does not ask for</summary>
+    <p>${esc(g.one_line)}</p>
+    <ol class="q-list">${g.steps.map(s => `<li><b>${esc(s.q)}</b> No: ${esc(s.no)} Yes: ${esc(s.yes)}</li>`).join('')}</ol>
+    ${g.quotes.map(q => `<div class="q-quote">“${esc(q.text)}”<div class="q-src">${esc(q.source)}</div></div>`).join('')}
+    <div class="q-note warn"><b>${esc(g.change_ahead.notice)}</b> ${esc(g.change_ahead.detail)} <a href="${esc(g.change_ahead.source_url)}" target="_blank" rel="noopener">Ofsted’s announcement</a></div>
+    <h3>You do not need to write anything for Ofsted</h3>
+    ${g.self_evaluation.map(q => `<div class="q-quote">“${esc(q)}”</div>`).join('')}
+    <div class="q-src">${esc(g.self_evaluation_source)}. <a href="${esc(g.self_evaluation_url)}" target="_blank" rel="noopener">Read it on GOV.UK</a>${tk ? ` · Toolkit ${esc(tk.version)} (${esc(tk.updated)}): <a href="${esc(tk.url)}" target="_blank" rel="noopener">PDF</a>` : ''}</div>
+  </details>`;
+}
+function renderReadiness() {
+  const f = R.framework, g = f.guidance;
+  const sg = R.areas.find(a => a.grade_type === 'met'), rest = R.areas.filter(a => a.grade_type !== 'met');
+  const risks = R.funding_risks || [];
+  $('q-view').innerHTML = `
+    <div class="q-note"><b>Not an Ofsted grade.</b> “Your view” is the leaders’ own. “Wren’s draft” is a reading of this nursery’s records for you to agree with or correct. <span class="q-muted">${esc(g.change_ahead.notice)}</span></div>
+    ${risks.map(r => `<div class="q-note bad"><b>Funding risk.</b> ${esc(r.text)} This is your own grade, not Ofsted’s, but if an inspector agreed it would affect ${esc(r.who)}. <a href="${esc(r.source_url)}" target="_blank" rel="noopener">DfE guidance</a></div>`).join('')}
+    <div class="q-panel"><h2>How ready are we</h2>
+      <ul class="q-areas">${sg ? areaRow(sg, f, true) : ''}${rest.map(a => areaRow(a, f, false)).join('')}</ul>
+      <p class="q-muted" style="margin-top:10px">${R.counts.with_leader_view} of ${R.counts.areas} areas have your view saved · records read ${esc(new Date(R.computed_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}
+        <button class="q-btn link" type="button" id="q-refresh">Read the records again</button></p>
+    </div>
+    <div class="q-panel"><h2>What we are improving</h2>${actionsTable(R.actions, true)}
+      <p class="q-muted" style="margin-top:8px">These are ordinary tasks on <a href="/roost/tasks.html" target="_top">the task list</a>, labelled with their area. Tick them off there.</p></div>
+    ${guidanceBlock(g, f.toolkit)}`;
+}
+
+/* ── one area ───────────────────────────────────────────────────────────── */
+function cardHtml(c) {
+  const dir = c.direction || 'no_data';
+  return `<div class="q-card ${esc(dir)}"><div class="t">${esc(c.label)}</div>
+    <div class="d">${esc(c.detail || c.no_data || '')}</div>
+    ${c.why ? `<div class="w">${esc(c.why)}</div>` : ''}
+    <div class="f"><span class="q-says ${esc(dir)}">${esc(SAYS[dir] || dir)}</span>${c.link ? openLink(c.link) : ''}</div></div>`;
+}
+function toolkitBlock(a, src) {
+  const t = a.toolkit; if (!t) return '';
+  const pts = list => `<ul class="q-list">${list.map(p => `<li${p.level === 2 ? ' style="margin-left:18px"' : ''}>${esc(p.text)}</li>`).join('')}</ul>`;
+  return `<details class="q-panel q-fold"><summary>What inspectors look at (Ofsted’s own words)</summary>
+    <p><b>${esc(t.intro)}</b></p>${pts(t.considers)}
+    ${t.themes.map(th => `<h3>${esc(th.theme.charAt(0).toUpperCase() + th.theme.slice(1))}</h3><p class="q-muted">${esc(th.lead)}</p>${pts(th.points)}`).join('')}
+    <div class="q-src">Quoted from ${esc(src ? `${src.publisher}, ${src.title}, ${src.version} (${src.updated})` : 'Ofsted’s early years inspection toolkit')}. Contains public sector information licensed under the Open Government Licence v3.0.
+      The grading standards for each grade are in ${src ? `<a href="${esc(src.url)}" target="_blank" rel="noopener">the toolkit PDF</a>` : 'the toolkit'}.</div>
+  </details>`;
+}
+function draftBlock(d) {
+  const li = x => `<li>${esc(x.text)}${x.link ? ` <span class="q-muted">${openLink(x.link)}</span>` : ''}</li>`;
+  const pill = d.insufficient ? '<span class="q-pill draft warn">Not enough evidence yet</span>' : d.check ? '<span class="q-pill draft warn">Points to check</span>' : d.grade_band ? `<span class="q-pill draft ${gradeTone(A.grades, d.grade_band)}">${esc(d.band_label)}</span>` : '<span class="q-pill draft">Not enough recorded</span>';
+  return `<div class="q-panel" id="q-draft"><h2>Wren’s draft ${pill}</h2>
+    <p class="q-muted">Written from the cards above only (numbers, never a child’s record). It is a starting point, not an Ofsted grade. Wren never suggests exceptional or urgent improvement: those turn on things numbers cannot show.</p>
+    <p>${esc(d.basis)}</p>
+    ${d.missing && d.missing.length ? `<p class="q-muted">Cards with no data yet: ${d.missing.map(esc).join(', ')}.</p>` : ''}
+    <h3>What the records support</h3>${d.strengths.length ? `<ul class="q-list">${d.strengths.map(li).join('')}</ul>` : '<p class="q-muted">Nothing in the records stands out as a strength yet.</p>'}
+    <h3>What the records question</h3>${d.gaps.length ? `<ul class="q-list">${d.gaps.map(li).join('')}</ul>` : '<p class="q-muted">Nothing in the records weakens this area.</p>'}
+    ${d.model_note ? `<p class="q-muted">${esc(d.model_note)}</p>` : ''}
+    <p class="q-muted">${d.written_by === 'model' ? 'Worded by the nursery’s own AI (it runs on site; nothing left the building).' : 'Worded from the cards themselves.'}</p>
+    <div class="q-row"><button class="q-btn" type="button" id="q-use-draft">Use this as my starting point</button>
+      <button class="q-btn" type="button" id="q-ai-draft">Put it in plain English (on-site AI)</button></div></div>`;
+}
+function gapHtml(g, i) {
+  const onList = g.task_id ? `<span class="q-pill ok">On the task list · #${g.task_id}</span>` : '';
+  return `<div class="q-gap" data-gap="${i}">
+    <label class="q-label" for="q-gap-t-${i}">What needs to improve</label>
+    <textarea class="q-in" id="q-gap-t-${i}" data-f="text" rows="2" maxlength="600">${esc(g.text)}</textarea>
+    <label class="q-label" for="q-gap-c-${i}">Why does this gap exist? (the root cause)</label>
+    <textarea class="q-in" id="q-gap-c-${i}" data-f="root_cause" rows="2" maxlength="600" placeholder="For example: nobody owns it, staff have not been shown how, the rota leaves no time">${esc(g.root_cause || '')}</textarea>
+    <div class="q-row" style="margin-top:8px">${onList || `<button class="q-btn" type="button" data-task="${i}">Put it on the task list</button>`}
+      <button class="q-btn link" type="button" data-rm="${i}">Remove</button></div>
+    <div data-taskform="${i}"></div></div>`;
+}
+function readGaps() {
+  document.querySelectorAll('#q-gaps .q-gap').forEach(el => {
+    const g = GAPS[Number(el.dataset.gap)]; if (!g) return;
+    g.text = el.querySelector('[data-f="text"]').value; g.root_cause = el.querySelector('[data-f="root_cause"]').value;
+  });
+}
+function drawGaps() { $('q-gaps').innerHTML = GAPS.map(gapHtml).join('') || '<p class="q-muted">No gaps listed. Add one, or leave this empty if there is nothing to improve here.</p>'; }
+function renderArea() {
+  const a = A.area, L = A.leader, g = A.guidance;
+  GAPS = (L.gaps || []).map(x => Object.assign({}, x));
+  const risks = A.funding_risks || [];
+  $('q-view').innerHTML = `
+    <p><button class="q-btn link" type="button" id="q-back">← All areas</button></p>
+    <div class="q-panel"><h2>${a.icon} ${esc(a.label)}</h2><p>${esc(a.plain)}</p></div>
+    ${toolkitBlock(a, A.toolkit_source)}
+    <div class="q-panel"><h2>What Wren already holds</h2>
+      <p class="q-muted">${A.evidence.cards.length} cards, read ${esc(new Date(A.evidence.computed_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}. Counts only. Each says whether it supports or weakens this area and where the records are.</p>
+      <div class="q-cards">${A.evidence.cards.map(cardHtml).join('')}</div></div>
+    ${draftBlock(A.draft)}
+    <div class="q-panel"><h2>Your view</h2>
+      <div class="q-note warn">${esc(g.one_line)} <b>${esc(g.change_ahead.notice)}</b></div>
+      ${risks.map(r => `<div class="q-note bad"><b>Funding risk.</b> ${esc(r.text)}</div>`).join('')}
+      <span class="q-label" id="q-grade-l">Where do you believe the nursery sits for this area?</span>
+      <div class="q-grades" role="radiogroup" aria-labelledby="q-grade-l">${A.grades.map(gr => `
+        <label class="q-grade ${L.grade === gr.key ? 'on' : ''}"><input type="radio" name="q-grade" value="${esc(gr.key)}" ${L.grade === gr.key ? 'checked' : ''}>
+          <div><b>${esc(gr.label)}</b><span>${esc(gr.plain)}</span></div></label>`).join('')}</div>
+      <label class="q-label" for="q-strengths">What we do well here (a few lines)</label>
+      <textarea class="q-in" id="q-strengths" rows="4" maxlength="4000">${esc(L.strengths || '')}</textarea>
+      <span class="q-label">What we are improving</span>
+      <div id="q-gaps"></div>
+      <div class="q-row"><button class="q-btn" type="button" id="q-add-gap">Add a gap</button></div>
+      <div class="q-row" style="margin-top:14px"><button class="q-btn primary" type="button" id="q-save">Save our view</button>
+        <span class="q-muted" id="q-saved">${L.version ? `Version ${L.version}, saved ${esc(ukDate(L.updated_at))}${L.updated_by_name ? ' by ' + esc(L.updated_by_name) : ''}.` : 'Not saved yet.'}</span>
+        ${L.version ? '<button class="q-btn link" type="button" id="q-history">Earlier versions</button>' : ''}</div>
+      <div id="q-history-out"></div></div>
+    <div class="q-panel"><h2>Actions for this area</h2>${actionsTable(A.actions, false)}</div>`;
+  drawGaps();
+  window.scrollTo(0, 0);
+}
+
+/* ── loading and saving ─────────────────────────────────────────────────── */
+async function loadReadiness(fresh) {
+  try { R = await api('/api/quality/readiness' + (fresh ? '?fresh=1' : '')); A = null; renderReadiness(); }
+  catch (e) { $('q-view').innerHTML = `<div class="q-note bad">${esc(errOf(e))}</div>`; }
+}
+async function openArea(key) {
+  say('');
+  try { A = await api('/api/quality/areas/' + encodeURIComponent(key)); renderArea(); try { history.replaceState(null, '', '#area=' + key); } catch (_) {} }
+  catch (e) { say(errOf(e), 'bad'); }
+}
+function formState() {
+  readGaps();
+  const r = document.querySelector('input[name="q-grade"]:checked');
+  return { grade: r ? r.value : null, strengths: $('q-strengths').value, gaps: GAPS.filter(g => (g.text || '').trim()), draft_id: A.draft && A.draft.id ? A.draft.id : null };
+}
+async function save(quiet) {
+  const key = A.area.key;
+  const out = await api('/api/quality/areas/' + key + '/self-evaluation', { method: 'PUT', body: formState() });
+  GAPS = out.detail.gaps.map(x => Object.assign({}, x));
+  if (!quiet) { Wren.toast('Saved', 'success'); await openArea(key); }
+  return out;
+}
+async function taskForm(i) {
+  readGaps();
+  if (!STAFF) { try { STAFF = await api('/api/quality/staff-options'); } catch (_) { STAFF = { staff: [], me: null }; } }
+  const g = GAPS[i]; const box = document.querySelector(`[data-taskform="${i}"]`);
+  const due = new Date(Date.now() + 28 * 864e5).toISOString().slice(0, 10);
+  box.innerHTML = `<div class="q-grid2" style="margin-top:8px">
+      <div><label class="q-label" for="q-tt-${i}">The action, in a few words</label><input class="q-in" id="q-tt-${i}" maxlength="200" value="${esc((g.text || '').slice(0, 120))}"></div>
+      <div><label class="q-label" for="q-to-${i}">Who</label><select class="q-in" id="q-to-${i}">${STAFF.staff.map(s => `<option value="${s.id}" ${s.id === STAFF.me ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
+      <div><label class="q-label" for="q-td-${i}">By when</label><input class="q-in" type="date" id="q-td-${i}" value="${due}"></div></div>
+    <div class="q-row" style="margin-top:8px"><button class="q-btn primary" type="button" data-mktask="${i}">Add to the task list</button></div>`;
+}
+async function makeTask(i) {
+  try {
+    const title = $('q-tt-' + i).value, owner = $('q-to-' + i).value, due = $('q-td-' + i).value;
+    if (!(GAPS[i].text || '').trim()) return say('Write what needs to improve first.', 'warn');
+    await save(true);                                  // the gap needs an id before a task can point at it
+    const g = GAPS[i];
+    await api('/api/quality/areas/' + A.area.key + '/actions', { method: 'POST', body: { title, owner_staff_id: Number(owner), due_date: due, root_cause: g.root_cause, gap_id: g.id } });
+    Wren.toast('On the task list', 'success');
+    await openArea(A.area.key);
+  } catch (e) { say(errOf(e), 'bad'); }
+}
+async function aiDraft() {
+  const b = $('q-ai-draft'); b.disabled = true; b.textContent = 'Asking the on-site AI… up to a minute';
+  try { const out = await api('/api/quality/areas/' + A.area.key + '/draft', { method: 'POST', body: { model: true } }); A.draft = out.draft; $('q-draft').outerHTML = draftBlock(A.draft); }
+  catch (e) { say(errOf(e), 'bad'); b.disabled = false; b.textContent = 'Put it in plain English (on-site AI)'; }
+}
+function useDraft() {
+  const d = A.draft; readGaps();
+  if (!$('q-strengths').value.trim()) $('q-strengths').value = d.strengths.map(s => s.text).join('\n');
+  for (const g of d.gaps) if (!GAPS.some(x => x.text === g.text)) GAPS.push({ id: '', text: g.text, root_cause: '', task_id: null });
+  if (d.grade_band && !document.querySelector('input[name="q-grade"]:checked')) { const r = document.querySelector(`input[name="q-grade"][value="${d.grade_band}"]`); if (r) { r.checked = true; r.closest('.q-grade').classList.add('on'); } }
+  drawGaps(); Wren.toast('Copied in. Change anything that is not right, then save.', 'info');
+  $('q-strengths').scrollIntoView({ block: 'center' });
+}
+async function showHistory() {
+  try {
+    const h = (await api('/api/quality/areas/' + A.area.key + '/history')).history;
+    const lab = k => (A.grades.find(g => g.key === k) || {}).label || 'no grade';
+    $('q-history-out').innerHTML = `<table class="q-t" style="margin-top:10px"><thead><tr><th>Version</th><th>Saved</th><th>Grade</th><th>What it said</th></tr></thead><tbody>${h.map(v => `
+      <tr><td data-k="Version">${v.version}</td><td data-k="Saved">${esc(ukDate(v.updated_at))}${v.updated_by_name ? ' · ' + esc(v.updated_by_name) : ''}</td><td data-k="Grade">${esc(lab(v.grade))}</td>
+      <td class="wide" data-k="Text" style="white-space:pre-wrap">${esc(v.body)}</td></tr>`).join('')}</tbody></table>`;
+  } catch (e) { say(errOf(e), 'bad'); }
+}
+
+$('q-view').addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.open) return void openArea(t.dataset.open);
+  if (t.id === 'q-back') { try { history.replaceState(null, '', location.pathname + location.search); } catch (_) {} return void loadReadiness(false); }
+  if (t.id === 'q-refresh') { t.disabled = true; return void loadReadiness(true); }
+  if (t.id === 'q-add-gap') { readGaps(); GAPS.push({ id: '', text: '', root_cause: '', task_id: null }); return void drawGaps(); }
+  if (t.dataset.rm) { readGaps(); GAPS.splice(Number(t.dataset.rm), 1); return void drawGaps(); }
+  if (t.dataset.task) return void taskForm(Number(t.dataset.task));
+  if (t.dataset.mktask) return void makeTask(Number(t.dataset.mktask));
+  if (t.id === 'q-save') return void save(false).catch(err => say(errOf(err), 'bad'));
+  if (t.id === 'q-use-draft') return void useDraft();
+  if (t.id === 'q-ai-draft') return void aiDraft();
+  if (t.id === 'q-history') return void showHistory();
+});
+$('q-view').addEventListener('change', e => {
+  if (e.target.name === 'q-grade') document.querySelectorAll('.q-grade').forEach(l => l.classList.toggle('on', l.contains(e.target)));
+});
+document.addEventListener('wren:ready', () => {
+  const m = location.hash.match(/area=([a-z_]+)/);
+  loadReadiness(false).then(() => { if (m) openArea(m[1]); });
+});
+</script>
+</body>
+</html>

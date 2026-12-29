@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="wren-edition" content="admin">
+<title>Decisions · Roost</title>
+<!-- b691 (2026-12-02) — Cockpit → Decisions. Every decision waiting for the manager, Big → Medium →
+     Small, each with its context (facts and counts, with sources). The manager decides FIRST; only
+     then does Wren write "Why I decided this" and a draft message. Nothing on this page recommends
+     an answer and nothing here sends. Framed by the Cockpit's Decisions tab (?embed=1); a standalone
+     visit goes there. API: /api/decisions (src/routes/decisions.js). Tokens only, light and dark. -->
+<script>
+  if (window.self === window.top && new URLSearchParams(location.search).get('embed') !== '1') {
+    window.location.replace('/admin/cockpit/decisions');
+  }
+</script>
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script>
+<link rel="stylesheet" href="/css/wren-shell-v2.css">
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js?v=20260922-download" defer></script>
+<style>
+  #dc { padding: 14px 18px 40px; max-width: 980px; color: var(--c-text); }
+  #dc [hidden] { display: none !important; }
+  #dc h1 { font-size: 20px; margin: 0 0 4px; font-family: 'Arial Rounded MT Bold','Nunito',Arial,sans-serif; }
+  #dc h2 { font-size: 15px; margin: 22px 0 8px; display: flex; align-items: baseline; gap: 8px; }
+  #dc h2 small { font-size: 12.5px; font-weight: 400; color: var(--c-muted); }
+  #dc h3 { font-size: 14px; margin: 0 0 8px; }
+  #dc .sub { font-size: 13.5px; color: var(--c-muted); max-width: 75ch; margin: 0 0 12px; line-height: 1.5; }
+  #dc .hint { font-size: 12.5px; color: var(--c-muted); line-height: 1.45; margin: 6px 0 0; }
+  #dc .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  #dc .btn { min-height: 44px; border-radius: 10px; padding: 8px 14px; font-size: 14px; font-weight: 700; cursor: pointer; font-family: inherit;
+    border: 1px solid var(--c-border-strong, var(--c-border)); background: transparent; color: var(--c-text); }
+  #dc .btn.primary { background: var(--c-blue); border-color: var(--c-blue); color: var(--c-on-blue, var(--c-on-fill)); }
+  #dc .btn.small { min-height: 36px; padding: 4px 10px; font-size: 13px; }
+  #dc .btn:disabled { opacity: .5; cursor: default; }
+  #dc .btn[aria-pressed=true] { background: var(--c-text); color: var(--c-bg); border-color: var(--c-text); }
+  #dc .btn:focus-visible, #dc .item:focus-visible, #dc input:focus-visible, #dc select:focus-visible, #dc textarea:focus-visible { outline: 3px solid var(--c-blue); outline-offset: 2px; }
+  #dc label.l { display: block; font-size: 12.5px; font-weight: 700; margin-bottom: 4px; color: var(--c-muted); }
+  #dc input[type=text], #dc input[type=date], #dc input[type=number], #dc select, #dc textarea { min-height: 44px; font-size: 15px; padding: 6px 8px; border-radius: 8px;
+    border: 1px solid var(--c-border-strong, var(--c-border)); background: var(--c-bg); color: var(--c-text); font-family: inherit; box-sizing: border-box; max-width: 100%; width: 100%; }
+  #dc textarea { min-height: 150px; resize: vertical; line-height: 1.5; }
+  #dc .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; align-items: end; }
+  #dc .card { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; min-width: 0; }
+  #dc .msg { font-size: 13.5px; font-weight: 700; min-height: 1.3em; margin-top: 8px; }
+  #dc .msg.bad { color: var(--c-danger); } #dc .msg.ok { color: var(--c-ok); }
+  #dc .pill { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--c-border); font-size: 12px; color: var(--c-muted); white-space: nowrap; }
+  #dc .count { margin-left: auto; font-size: 13.5px; color: var(--c-muted); }
+  #dc .count b { color: var(--c-text); }
+
+  .dc-list { display: flex; flex-direction: column; gap: 8px; }
+  .dc-list .item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; text-align: left; width: 100%; min-height: 56px; padding: 10px 14px; cursor: pointer; font-family: inherit;
+    background: var(--c-surface); color: var(--c-text); border: 1px solid var(--c-border); border-radius: 12px; }
+  .dc-list .item.ro { cursor: default; }
+  .dc-list .item .t { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+  .dc-list .item .m { font-size: 12.5px; color: var(--c-muted); display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; grid-column: 1; }
+  .dc-list .item .age { font-size: 12.5px; color: var(--c-muted); white-space: nowrap; align-self: center; grid-row: 1 / span 2; grid-column: 2; }
+  .dc-empty { font-size: 13.5px; color: var(--c-muted); padding: 10px 14px; border: 1px dashed var(--c-border); border-radius: 12px; }
+
+  .dc-facts { display: flex; flex-direction: column; gap: 14px; }
+  .dc-facts .step > b { display: block; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--c-muted); margin-bottom: 4px; }
+  .dc-facts ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .dc-facts li { font-size: 14px; line-height: 1.45; padding-left: 12px; border-left: 3px solid var(--c-border); overflow-wrap: anywhere; }
+  .dc-facts li .src { display: block; font-size: 12px; color: var(--c-muted); }
+  .dc-facts li .src a { color: var(--c-blue); }
+  .dc-ask { font-size: 14.5px; line-height: 1.5; padding: 10px 12px; border-radius: 10px; background: var(--c-bg); border: 1px solid var(--c-border); margin: 0 0 12px; }
+  .dc-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; }
+  .dc-choices .btn { min-height: 52px; font-size: 15px; }
+  .dc-why ol { margin: 0 0 4px; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+  .dc-why li { font-size: 14px; line-height: 1.5; }
+  .dc-why li b { display: block; font-size: 12.5px; color: var(--c-muted); }
+  .dc-why li .src { font-size: 12px; color: var(--c-muted); }
+  .dc-decided { font-size: 16px; font-weight: 700; margin: 0 0 4px; }
+  .dc-busy { font-size: 13.5px; color: var(--c-muted); padding: 8px 0; }
+</style>
+</head>
+<body>
+<div id="dc">
+  <!-- ── the list ─────────────────────────────────────────────────────────────── -->
+  <section id="dc-list-view">
+    <div class="row" style="align-items:flex-start">
+      <div style="flex:1;min-width:min(100%,280px)">
+        <h1>Decisions</h1>
+        <p class="sub" id="dc-sub">Everything waiting for your call, biggest first. You decide. Wren shows you the facts, then writes up why once you have chosen.</p>
+      </div>
+      <div class="count" id="dc-week"></div>
+    </div>
+    <div class="row" id="dc-tools">
+      <button type="button" class="btn primary" id="dc-add-btn">+ Add a decision</button>
+      <button type="button" class="btn" id="dc-decided-btn" aria-pressed="false">Decided lately</button>
+    </div>
+
+    <div class="card" id="dc-add" hidden style="margin-top:12px">
+      <h3>Add a decision</h3>
+      <div class="form">
+        <div style="grid-column:1/-1"><label class="l" for="dc-a-title">The decision, in one line</label><input type="text" id="dc-a-title" maxlength="200" autocomplete="off"></div>
+        <div><label class="l" for="dc-a-who">Who is asking</label><select id="dc-a-who"><option value="">Nobody: it is mine</option></select></div>
+        <div id="dc-a-other-wrap" hidden><label class="l" for="dc-a-other">Their name</label><input type="text" id="dc-a-other" maxlength="80" autocomplete="off"></div>
+        <div><label class="l" for="dc-a-kind">What kind</label><select id="dc-a-kind"><option value="">Let Wren work it out</option></select></div>
+        <div><label class="l" for="dc-a-date">The day it is about (if any)</label><input type="date" id="dc-a-date"></div>
+        <div id="dc-a-date2-wrap" hidden><label class="l" for="dc-a-date2">The other day (a swap), or the last day</label><input type="date" id="dc-a-date2"></div>
+        <div id="dc-a-amount-wrap" hidden><label class="l" for="dc-a-amount">Amount in pounds (if any)</label><input type="number" id="dc-a-amount" min="0" step="1" inputmode="decimal"></div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button type="button" class="btn primary" id="dc-a-save">Add it</button>
+        <button type="button" class="btn" id="dc-a-cancel">Cancel</button>
+      </div>
+      <div class="msg" id="dc-a-msg" role="status"></div>
+    </div>
+
+    <div class="msg" id="dc-msg" role="status"></div>
+    <div id="dc-groups" aria-live="polite"></div>
+    <div id="dc-decided" hidden></div>
+  </section>
+
+  <!-- ── one decision ─────────────────────────────────────────────────────────── -->
+  <section id="dc-card-view" hidden>
+    <div class="row" style="margin-bottom:10px"><button type="button" class="btn small" id="dc-back">&larr; Back to the list</button></div>
+    <h1 id="dc-c-title" tabindex="-1"></h1>
+    <div class="row" id="dc-c-meta" style="margin:6px 0 14px"></div>
+
+    <div class="card" id="dc-c-context">
+      <h3>What Wren found</h3>
+      <p class="dc-ask" id="dc-c-ask" hidden></p>
+      <div id="dc-c-dates" hidden>
+        <div class="form">
+          <div><label class="l" for="dc-c-date-a" id="dc-c-date-a-l">The day asked for</label><input type="date" id="dc-c-date-a"></div>
+          <div id="dc-c-date-b-wrap"><label class="l" for="dc-c-date-b" id="dc-c-date-b-l">The other day</label><input type="date" id="dc-c-date-b"></div>
+          <div><button type="button" class="btn" id="dc-c-date-save">Look again</button></div>
+        </div>
+        <p class="hint" style="margin-bottom:12px">Add the day or days and Wren can show the rota, the ratio and the price.</p>
+      </div>
+      <div class="dc-facts" id="dc-c-facts"></div>
+      <p class="hint" id="dc-c-link"></p>
+    </div>
+
+    <div class="card" id="dc-c-weigh-card">
+      <div class="row">
+        <button type="button" class="btn" id="dc-c-weigh" aria-expanded="false">Show me how this weighs up</button>
+        <span class="hint" style="margin:0">Lays the facts out in order: the children, the law, fairness, the team, money. It does not give an answer.</span>
+      </div>
+      <div class="dc-why" id="dc-c-weighing" hidden style="margin-top:12px"></div>
+    </div>
+
+    <div class="card" id="dc-c-choose">
+      <h3>Your decision</h3>
+      <div class="dc-choices" role="group" aria-label="Your decision">
+        <button type="button" class="btn" data-choice="yes" aria-pressed="false">Yes</button>
+        <button type="button" class="btn" data-choice="no" aria-pressed="false">No</button>
+        <button type="button" class="btn" data-choice="yes_if" aria-pressed="false">Yes, with a condition</button>
+        <button type="button" class="btn" data-choice="not_now" aria-pressed="false">Not now</button>
+      </div>
+      <div id="dc-c-extra" hidden style="margin-top:12px">
+        <div class="form">
+          <div id="dc-c-cond-wrap" hidden style="grid-column:1/-1"><label class="l" for="dc-c-cond">The condition</label><input type="text" id="dc-c-cond" maxlength="400" autocomplete="off"></div>
+          <div id="dc-c-until-wrap" hidden><label class="l" for="dc-c-until">Bring it back on</label><input type="date" id="dc-c-until"></div>
+          <div style="grid-column:1/-1"><label class="l" for="dc-c-reason">Your reason, in a line (you can leave this empty)</label><input type="text" id="dc-c-reason" maxlength="600" autocomplete="off"></div>
+        </div>
+        <div class="row" style="margin-top:12px"><button type="button" class="btn primary" id="dc-c-confirm">That is my decision</button></div>
+      </div>
+      <div class="msg" id="dc-c-msg" role="status"></div>
+    </div>
+
+    <div class="card" id="dc-c-after" hidden>
+      <p class="dc-decided" id="dc-c-decided"></p>
+      <p class="hint" id="dc-c-decided-note" style="margin:0 0 14px"></p>
+      <h3>Why I decided this</h3>
+      <div class="dc-busy" id="dc-c-why-busy" hidden>Writing it up on the nursery's own AI. This takes about half a minute.</div>
+      <div class="dc-why" id="dc-c-why"></div>
+      <div id="dc-c-message-wrap" hidden style="margin-top:16px">
+        <label class="l" for="dc-c-message">A message you could send. Change anything. Nothing is sent from here.</label>
+        <textarea id="dc-c-message" spellcheck="true"></textarea>
+        <div class="row" style="margin-top:10px">
+          <button type="button" class="btn primary" id="dc-c-copy">Copy</button>
+          <button type="button" class="btn" id="dc-c-open">Open in messages</button>
+          <button type="button" class="btn" id="dc-c-save-msg">Save my wording</button>
+        </div>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <button type="button" class="btn small" id="dc-c-rewrite">Write it again</button>
+        <button type="button" class="btn small" id="dc-c-reopen">I have changed my mind</button>
+      </div>
+      <div class="msg" id="dc-c-after-msg" role="status"></div>
+    </div>
+  </section>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var API = '/api/decisions';
+  var $ = function (id) { return document.getElementById(id); };
+  var S = { data: null, card: null, choice: null, people: null, showDecided: false };
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function errText(e) { return (e && (e.message || e.error)) || 'That did not work. Try again.'; }
+  function msg(id, text, kind) { var el = $(id); if (!el) return; el.textContent = text || ''; el.className = 'msg' + (kind ? ' ' + kind : ''); }
+  function age(n) { n = Number(n) || 0; return n === 0 ? 'asked today' : n === 1 ? 'waiting 1 day' : 'waiting ' + n + ' days'; }
+  function nice(d) {
+    if (!d) return '';
+    var p = String(d).slice(0, 10).split('-'), dt = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+    return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][dt.getUTCDay()] + ' ' + (+p[2]) + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+p[1] - 1];
+  }
+  var CHOICE = { yes: 'Yes', no: 'No', yes_if: 'Yes, with a condition', not_now: 'Not now' };
+
+  // ── the list ───────────────────────────────────────────────────────────────
+  function itemHtml(i, ro) {
+    return '<button type="button" class="item' + (ro ? ' ro' : '') + '" data-id="' + i.id + '"' + (ro ? ' aria-disabled="true"' : '') + '>'
+      + '<span class="t">' + esc(i.title) + '</span>'
+      + '<span class="age">' + esc(i.parked ? 'back on ' + nice(i.parked_until) : age(i.age_days)) + '</span>'
+      + '<span class="m"><span class="pill">' + esc(i.kind_label) + '</span><span>Waiting: ' + esc(i.waiting) + '</span></span>'
+      + '</button>';
+  }
+  function drawList() {
+    var d = S.data, ro = d.access !== 'owner', h = '';
+    $('dc-tools').hidden = ro;
+    if (ro) $('dc-sub').textContent = 'What is waiting for the owner to decide. You can see the list; only the owner can open or change one.';
+    $('dc-week').innerHTML = 'Decided this week: <b>' + d.decided_this_week + '</b>';
+    var why = { big: 'policy, contracts, staffing, larger sums', medium: 'session changes, anything touching ratios, exceptions', small: 'favours and one-offs' };
+    d.groups.forEach(function (g) {
+      h += '<h2 id="dc-g-' + g.size + '">' + esc(g.label) + ' <small>' + g.items.length + ' · ' + why[g.size] + '</small></h2>';
+      h += g.items.length ? '<div class="dc-list">' + g.items.map(function (i) { return itemHtml(i, ro); }).join('') + '</div>' : '<div class="dc-empty">Nothing waiting.</div>';
+    });
+    if (d.parked && d.parked.length) {
+      h += '<h2>Not now <small>' + d.parked.length + ' · each comes back on its day</small></h2><div class="dc-list">' + d.parked.map(function (i) { return itemHtml(i, ro); }).join('') + '</div>';
+    }
+    if (ro && d.hidden_count) h += '<p class="hint">' + d.hidden_count + ' more about money, staff or security are not shown here.</p>';
+    // a reload that changes nothing must not rebuild the rows: a press landing mid-rebuild would be lost
+    if (S.listHtml !== h) { S.listHtml = h; $('dc-groups').innerHTML = h; }
+    $('dc-groups').setAttribute('data-loads', String((Number($('dc-groups').getAttribute('data-loads')) || 0) + 1));
+  }
+  function load() {
+    return Wren.api(API).then(function (d) { S.data = d; drawList(); fillKinds(); msg('dc-msg', ''); })
+      .catch(function (e) { $('dc-groups').innerHTML = ''; S.listHtml = null; $('dc-tools').hidden = true; msg('dc-msg', errText(e), 'bad'); });
+  }
+  function fillKinds() {
+    var sel = $('dc-a-kind'); if (sel.options.length > 1 || !S.data.kinds) return;
+    S.data.kinds.forEach(function (k) { var o = document.createElement('option'); o.value = k.key; o.textContent = k.label; sel.appendChild(o); });
+  }
+
+  // ── decided lately ─────────────────────────────────────────────────────────
+  function loadDecided() {
+    return Wren.api(API + '/decided?days=30').then(function (d) {
+      var h = '<h2>Decided lately <small>the last 30 days</small></h2>';
+      h += d.items.length ? '<div class="dc-list">' + d.items.map(function (i) {
+        return '<button type="button" class="item" data-id="' + i.id + '"><span class="t">' + esc(i.title) + '</span><span class="age">' + esc(nice(i.chosen_at)) + '</span>'
+          + '<span class="m"><span class="pill">' + esc(i.choice_label) + '</span>' + (i.reason ? '<span>' + esc(i.reason) + '</span>' : '') + '</span></button>';
+      }).join('') + '</div>' : '<div class="dc-empty">Nothing decided here in the last 30 days.</div>';
+      $('dc-decided').innerHTML = h;
+    }).catch(function (e) { $('dc-decided').innerHTML = '<p class="msg bad">' + esc(errText(e)) + '</p>'; });
+  }
+
+  // ── add ────────────────────────────────────────────────────────────────────
+  function openAdd() {
+    $('dc-add').hidden = false; $('dc-a-title').focus();
+    if (S.people) return;
+    Wren.api(API + '/people').then(function (p) {
+      S.people = p; var sel = $('dc-a-who');
+      var g1 = document.createElement('optgroup'); g1.label = 'A member of staff';
+      p.staff.forEach(function (s) { var o = document.createElement('option'); o.value = 's' + s.id; o.textContent = s.first_name + (s.initial ? ' ' + s.initial + '.' : ''); g1.appendChild(o); });
+      var g2 = document.createElement('optgroup'); g2.label = 'The family of';
+      p.children.forEach(function (c) { var o = document.createElement('option'); o.value = 'c' + c.id; o.textContent = c.first_name + (c.initial ? ' ' + c.initial + '.' : ''); g2.appendChild(o); });
+      var o3 = document.createElement('option'); o3.value = 'other'; o3.textContent = 'Someone else';
+      sel.appendChild(g1); sel.appendChild(g2); sel.appendChild(o3);
+    }).catch(function () {});
+  }
+  function addFields() {
+    var k = $('dc-a-kind').value, who = $('dc-a-who').value;
+    $('dc-a-other-wrap').hidden = who !== 'other';
+    $('dc-a-date2-wrap').hidden = !(k === 'staff_swap' || k === 'staff_leave' || k === 'staff_toil');
+    $('dc-a-amount-wrap').hidden = !(k === 'money' || k === 'parent_fee' || k === 'contract');
+  }
+  function saveAdd() {
+    var who = $('dc-a-who').value, body = { title: $('dc-a-title').value, kind: $('dc-a-kind').value || undefined, date_a: $('dc-a-date').value || undefined,
+      date_b: $('dc-a-date2-wrap').hidden ? undefined : ($('dc-a-date2').value || undefined), amount_pounds: $('dc-a-amount-wrap').hidden ? undefined : $('dc-a-amount').value,
+      one_off: true };
+    if (who.charAt(0) === 's') body.asker_staff_id = Number(who.slice(1));
+    else if (who.charAt(0) === 'c') body.asker_child_id = Number(who.slice(1));
+    else if (who === 'other') body.asker_text = $('dc-a-other').value;
+    $('dc-a-save').disabled = true;
+    Wren.api(API, { method: 'POST', body: body }).then(function (r) {
+      ['dc-a-title', 'dc-a-other', 'dc-a-date', 'dc-a-date2', 'dc-a-amount'].forEach(function (i) { $(i).value = ''; });
+      $('dc-a-who').value = ''; $('dc-a-kind').value = ''; addFields(); $('dc-add').hidden = true; msg('dc-a-msg', '');
+      return load().then(function () { openCard(r.id); });
+    }).catch(function (e) { msg('dc-a-msg', errText(e), 'bad'); }).then(function () { $('dc-a-save').disabled = false; });
+  }
+
+  // ── one card ───────────────────────────────────────────────────────────────
+  function showView(card) {
+    $('dc-list-view').hidden = card; $('dc-card-view').hidden = !card;
+    if (card) { window.scrollTo(0, 0); document.documentElement.scrollTop = 0; }
+  }
+  function drawFacts(c) {
+    var h = '';
+    c.steps.forEach(function (s) {
+      var fs = c.facts.filter(function (f) { return f.step === s.key; });
+      if (!fs.length) return;
+      h += '<div class="step"><b>' + esc(s.label) + '</b><ul>' + fs.map(function (f) {
+        return '<li>' + esc(f.text) + '<span class="src">' + esc(f.topic) + ' · from ' + (f.url ? '<a href="' + esc(f.url) + '" target="_top">' + esc(f.source) + '</a>' : esc(f.source)) + '</span></li>';
+      }).join('') + '</ul></div>';
+    });
+    $('dc-c-facts').innerHTML = h || '<div class="dc-empty">Wren holds no facts that bear on this one. It is yours to weigh.</div>';
+  }
+  function drawSteps(el, steps, c) {
+    el.innerHTML = '<ol>' + c.steps.map(function (s) {
+      var r = steps[s.key];
+      var text = typeof r === 'string' ? r : (r && r.text) || '';
+      var src = r && typeof r === 'object' && r.source ? '<span class="src"> From: ' + esc(r.source) + '</span>' : '';
+      return '<li><b>' + esc(s.label) + '</b>' + esc(text) + src + '</li>';
+    }).join('') + '</ol>';
+  }
+  function drawWhy(c) {
+    var w = c.why, el = $('dc-c-why');
+    if (!w) { el.innerHTML = ''; return; }
+    var by = {}; (w.reasons || []).forEach(function (r) { by[r.step] = r; });
+    drawSteps(el, by, c);
+    el.insertAdjacentHTML('beforeend', '<p class="hint">' + (w.plain
+      ? (w.blocked === 'safeguarding' ? 'This reads like a safeguarding matter, so no AI was used: these are the facts as Wren holds them. Follow the safeguarding procedure.' : 'The nursery\'s own AI could not be reached, so this is the plain version, built from the facts above.')
+      : 'Written on the nursery\'s own AI from the facts above. It explains your decision; it did not make it.') + '</p>');
+  }
+  function drawCard() {
+    var c = S.card, k = c.card, open = c.status === 'open' || c.status === 'in_progress';
+    var decided = !!k.choice && k.choice !== 'not_now' && !open;
+    $('dc-c-title').textContent = k.title;
+    var sizes = ['big', 'medium', 'small'].map(function (s) { return '<option value="' + s + '"' + (k.size === s ? ' selected' : '') + '>' + s.charAt(0).toUpperCase() + s.slice(1) + '</option>'; }).join('');
+    $('dc-c-meta').innerHTML = '<span class="pill">' + esc(k.kind_label) + '</span><span class="pill">Waiting: ' + esc(k.waiting) + '</span><span class="pill">' + esc(age(k.age_days)) + '</span>'
+      + '<label class="hint" style="margin:0;display:flex;align-items:center;gap:6px">Size <select id="dc-c-size" style="min-height:36px;width:auto" aria-label="Size of this decision">' + sizes + '</select></label>';
+    var ask = [c.ask, k.description].filter(Boolean).join(' ');
+    $('dc-c-ask').hidden = !ask; $('dc-c-ask').textContent = ask ? 'The ask: ' + ask : '';
+    var needsDates = ['staff_swap', 'staff_leave', 'staff_toil', 'parent_session'].indexOf(k.kind) !== -1 && open && !k.fed;
+    $('dc-c-dates').hidden = !(needsDates && (!k.date_a || (k.kind === 'staff_swap' && !k.date_b)));
+    $('dc-c-date-a').value = k.date_a || ''; $('dc-c-date-b').value = k.date_b || '';
+    $('dc-c-date-a-l').textContent = k.kind === 'staff_swap' ? 'The day they would not work' : k.kind === 'parent_session' ? 'The day asked for' : 'The first day';
+    $('dc-c-date-b-l').textContent = k.kind === 'staff_swap' ? 'The day they would work instead' : 'The last day';
+    $('dc-c-date-b-wrap').hidden = k.kind === 'parent_session';
+    drawFacts(c);
+    $('dc-c-link').innerHTML = k.link ? 'It stays where it came in: <a href="' + esc(k.link.href) + '" target="_top" style="color:var(--c-blue)">' + esc(k.link.label) + '</a>. Deciding here does not answer it there.' : '';
+    // the weighing: only ever drawn because he asked
+    $('dc-c-weigh-card').hidden = decided;
+    var hasW = !!c.weighing;
+    $('dc-c-weighing').hidden = true; $('dc-c-weigh').setAttribute('aria-expanded', 'false');
+    $('dc-c-weigh').textContent = hasW ? 'Show the weighing again' : 'Show me how this weighs up';
+    // the choice
+    $('dc-c-choose').hidden = decided;
+    S.choice = null; pick(null);
+    $('dc-c-reason').value = ''; $('dc-c-cond').value = ''; $('dc-c-until').value = ''; msg('dc-c-msg', k.parked ? 'You said "Not now". It comes back on ' + nice(k.parked_until) + '. You can decide it any time.' : '');
+    // after the choice
+    $('dc-c-after').hidden = !decided;
+    if (decided) {
+      $('dc-c-decided').textContent = 'You decided: ' + CHOICE[k.choice] + (k.condition ? ', if ' + k.condition : '') + '.';
+      $('dc-c-decided-note').textContent = (k.reason ? 'In your words: "' + k.reason + '". ' : '') + 'Recorded in the decision log on ' + nice(k.chosen_at) + ', so next time the same kind of ask shows what you did.'
+        + (k.link ? ' The request itself is untouched: answer it from its own page when you are ready.' : '');
+      drawWhy(c);
+      $('dc-c-message-wrap').hidden = !c.message && k.asker_kind === 'me';
+      $('dc-c-message').value = c.message || '';
+      $('dc-c-open').hidden = k.asker_kind === 'me';
+      msg('dc-c-after-msg', '');
+    }
+  }
+  function openCard(id) {
+    showView(true);
+    $('dc-c-title').textContent = 'Gathering the facts…';
+    ['dc-c-context', 'dc-c-weigh-card', 'dc-c-choose', 'dc-c-after'].forEach(function (i) { $(i).hidden = true; });
+    $('dc-c-meta').innerHTML = '';
+    return Wren.api(API + '/' + id).then(function (c) {
+      S.card = c; $('dc-c-context').hidden = false; drawCard(); $('dc-c-title').focus();
+      if (c.card.choice && c.card.choice !== 'not_now' && !c.why && c.status === 'done') writeWhy();
+    }).catch(function (e) { $('dc-c-title').textContent = errText(e); });
+  }
+  function pick(choice) {
+    S.choice = choice;
+    document.querySelectorAll('#dc .dc-choices [data-choice]').forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-choice') === choice ? 'true' : 'false'); });
+    $('dc-c-extra').hidden = !choice;
+    $('dc-c-cond-wrap').hidden = choice !== 'yes_if';
+    $('dc-c-until-wrap').hidden = choice !== 'not_now';
+    $('dc-c-confirm').textContent = choice === 'not_now' ? 'Park it until then' : 'That is my decision';
+    if (choice === 'yes_if') $('dc-c-cond').focus(); else if (choice) $('dc-c-reason').focus();
+  }
+  function confirmChoice() {
+    var id = S.card.card.id, body = { choice: S.choice, reason: $('dc-c-reason').value, condition: $('dc-c-cond').value, until: $('dc-c-until').value };
+    $('dc-c-confirm').disabled = true;
+    Wren.api(API + '/' + id + '/decide', { method: 'POST', body: body }).then(function (r) {
+      if (!r.closed) { return load().then(function () { showView(false); msg('dc-msg', 'Parked. It comes back on ' + nice(r.parked_until) + '.', 'ok'); }); }
+      return openCard(id).then(function () { load(); });
+    }).catch(function (e) { msg('dc-c-msg', errText(e), 'bad'); }).then(function () { $('dc-c-confirm').disabled = false; });
+  }
+  function writeWhy() {
+    var id = S.card.card.id;
+    $('dc-c-why-busy').hidden = false; $('dc-c-rewrite').disabled = true; $('dc-c-why').innerHTML = '';
+    return Wren.api(API + '/' + id + '/why', { method: 'POST', body: {} }).then(function (r) {
+      if (!S.card || S.card.card.id !== id) return;
+      S.card.why = r.why; S.card.message = r.message || '';
+      drawWhy(S.card);
+      $('dc-c-message-wrap').hidden = !r.message; $('dc-c-message').value = r.message || '';
+    }).catch(function (e) { msg('dc-c-after-msg', errText(e), 'bad'); })
+      .then(function () { $('dc-c-why-busy').hidden = true; $('dc-c-rewrite').disabled = false; });
+  }
+  function weigh() {
+    var c = S.card, box = $('dc-c-weighing'), btn = $('dc-c-weigh');
+    if (!box.hidden) { box.hidden = true; btn.setAttribute('aria-expanded', 'false'); return; }
+    function show(w) {
+      drawSteps(box, w.steps, c);
+      box.insertAdjacentHTML('beforeend', '<p class="hint">' + (w.plain ? 'The facts, sorted into the order you weigh things in.' : 'Laid out on the nursery\'s own AI from the facts above.') + ' No answer is given: that part is yours.</p>');
+      box.hidden = false; btn.setAttribute('aria-expanded', 'true'); btn.textContent = 'Hide the weighing';
+    }
+    if (c.weighing) return show(c.weighing);
+    btn.disabled = true; btn.textContent = 'Laying it out…';
+    Wren.api(API + '/' + c.card.id + '/weigh', { method: 'POST', body: {} }).then(function (r) { c.weighing = r.weighing; show(r.weighing); })
+      .catch(function (e) { msg('dc-c-msg', errText(e), 'bad'); btn.textContent = 'Show me how this weighs up'; })
+      .then(function () { btn.disabled = false; });
+  }
+  function copyMessage() {
+    var t = $('dc-c-message').value;
+    var done = function () { msg('dc-c-after-msg', 'Copied. Nothing has been sent.', 'ok'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t).then(done, function () { $('dc-c-message').select(); document.execCommand('copy'); done(); });
+    $('dc-c-message').select(); document.execCommand('copy'); done(); return Promise.resolve();
+  }
+  function saveMessage(quiet) {
+    return Wren.api(API + '/' + S.card.card.id, { method: 'PATCH', body: { message: $('dc-c-message').value } })
+      .then(function () { S.card.message = $('dc-c-message').value; if (!quiet) msg('dc-c-after-msg', 'Saved.', 'ok'); })
+      .catch(function (e) { msg('dc-c-after-msg', errText(e), 'bad'); });
+  }
+
+  function boot() {
+    $('dc-groups').addEventListener('click', function (e) { var b = e.target.closest('.item[data-id]'); if (b && !b.classList.contains('ro')) openCard(b.getAttribute('data-id')); });
+    $('dc-decided').addEventListener('click', function (e) { var b = e.target.closest('.item[data-id]'); if (b) openCard(b.getAttribute('data-id')); });
+    $('dc-add-btn').addEventListener('click', openAdd);
+    $('dc-a-cancel').addEventListener('click', function () { $('dc-add').hidden = true; });
+    $('dc-a-save').addEventListener('click', saveAdd);
+    $('dc-a-kind').addEventListener('change', addFields); $('dc-a-who').addEventListener('change', addFields);
+    $('dc-a-title').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveAdd(); });
+    $('dc-decided-btn').addEventListener('click', function () {
+      S.showDecided = !S.showDecided; this.setAttribute('aria-pressed', S.showDecided ? 'true' : 'false');
+      $('dc-decided').hidden = !S.showDecided; if (S.showDecided) loadDecided();
+    });
+    $('dc-back').addEventListener('click', function () { showView(false); S.card = null; load(); if (S.showDecided) loadDecided(); });
+    document.querySelector('#dc .dc-choices').addEventListener('click', function (e) { var b = e.target.closest('[data-choice]'); if (b) pick(b.getAttribute('data-choice')); });
+    $('dc-c-confirm').addEventListener('click', confirmChoice);
+    $('dc-c-weigh').addEventListener('click', weigh);
+    $('dc-c-rewrite').addEventListener('click', writeWhy);
+    $('dc-c-copy').addEventListener('click', copyMessage);
+    $('dc-c-save-msg').addEventListener('click', function () { saveMessage(false); });
+    $('dc-c-open').addEventListener('click', function () {
+      var k = S.card.card, href = k.link && /communications/.test(k.link.href) ? k.link.href : '/admin/communications/messages';
+      saveMessage(true).then(copyMessage).then(function () {
+        msg('dc-c-after-msg', 'Copied. Paste it into the reply and send it yourself when you are happy.', 'ok');
+        window.open(href, '_blank', 'noopener');
+      });
+    });
+    $('dc-c-reopen').addEventListener('click', function () {
+      var id = S.card.card.id;
+      Wren.api(API + '/' + id + '/reopen', { method: 'POST', body: {} }).then(function () { return openCard(id); }).then(load)
+        .catch(function (e) { msg('dc-c-after-msg', errText(e), 'bad'); });
+    });
+    $('dc-c-meta').addEventListener('change', function (e) {
+      if (e.target.id !== 'dc-c-size') return;
+      Wren.api(API + '/' + S.card.card.id, { method: 'PATCH', body: { size: e.target.value } }).then(function () { S.card.card.size = e.target.value; })
+        .catch(function (x) { msg('dc-c-msg', errText(x), 'bad'); });
+    });
+    $('dc-c-date-save').addEventListener('click', function () {
+      var id = S.card.card.id;
+      Wren.api(API + '/' + id, { method: 'PATCH', body: { date_a: $('dc-c-date-a').value || null, date_b: $('dc-c-date-b').value || null } })
+        .then(function () { return openCard(id); }).catch(function (x) { msg('dc-c-msg', errText(x), 'bad'); });
+    });
+    load().then(function () {
+      var open = new URLSearchParams(location.search).get('open');
+      if (open && S.data && S.data.access === 'owner') openCard(open);
+    });
+  }
+  // rule 7: never before wren:ready
+  if (window._wrenReady) boot(); else document.addEventListener('wren:ready', boot);
+})();
+</script>
+</body>
+</html>

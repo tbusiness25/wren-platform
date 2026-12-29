@@ -1,0 +1,91 @@
+'use strict';
+const J = (slug, title, area, role, recurrence, rule, effort, o = {}) => ({
+  slug, title, area, owner_role: role, recurrence, rule, effort_minutes: effort,
+  prep_days: o.prep || 0, approve_by_offset: o.approve == null ? null : o.approve, due_offset: o.due || 0,
+  link: o.link || null, link_kind: o.pack ? 'signoff_pack' : null, link_ref: o.pack || null,
+  statutory: !!o.statutory, movable: o.movable !== false, date_confirmed: o.confirmed !== false,
+  detail: o.detail || null, source: o.source || 'nursery-year',
+});
+
+const SEED = [
+  // ── every week ──
+  J('reconcile-weekly', 'Confirm the suggested payments in Reconcile', 'Money', 'owner', 'weekly', { dow: 2 }, 20,
+    { link: '/money.html', movable: false }),
+  J('chase-overdue', 'Chase overdue invoices', 'Money', 'admissions', 'weekly', { dow: 3 }, 30, { link: '/money.html', movable: false }),
+  J('room-meeting', 'Room meeting on the half-term CPD topic, plus one short article', 'Staff & HR', 'manager', 'weekly', { dow: 1 }, 30,
+    { movable: false }),
+  J('supervisions-weekly', 'Supervisions: this week\'s share (everyone seen every 6 to 8 weeks)', 'Staff & HR', 'manager', 'weekly', { dow: 4 }, 90,
+    { link: '/supervisions.html', movable: false, confirmed: false, source: 'brief',
+      detail: 'Three people a week takes the whole team round in about six weeks. Change the effort if your round is longer or shorter.' }),
+
+  // ── every month: the b666 packs (these ARE the tick tasks for the packs; the dates follow the sign-off settings) ──
+  J('newsletter-tick', 'Newsletter: check it and tick it', 'Children & families', 'owner', 'monthly', { dom: 1 }, 20,
+    { approve: 9, due: 25, pack: 'newsletter', link: '/signoff-packs.html', source: 'brief',
+      detail: 'Wren drafts it on the 1st. Tick it by the 10th. A ticked newsletter goes out on the 26th; an unticked one never does.' }),
+  J('invoices-tick', 'Invoices: check next month\'s bills and tick them', 'Money', 'owner', 'monthly', { dom: 15 }, 30,
+    { approve: 7, due: 11, pack: 'invoices', link: '/signoff-packs.html', source: 'brief',
+      detail: 'Wren drafts them on the 15th. Tick by the 22nd. Ticked bills go out on the 26th.' }),
+  J('payroll-tick', 'Payroll: check the sheet and tick it', 'Money', 'owner', 'monthly', { dom: 22 }, 20,
+    { approve: 1, due: 2, pack: 'payroll', link: '/signoff-packs.html', statutory: true, movable: false, source: 'brief',
+      detail: 'Wren builds the sheet on the 22nd. Tick it by the 23rd; it goes to the bureau on the 24th.' }),
+
+  // ── every month: the rest ──
+  J('paye-hmrc', 'Pay PAYE and National Insurance to HMRC', 'Money', 'owner', 'monthly', { dom: 22 }, 10, { prep: 5, statutory: true }),
+  J('funding-claim', 'Ealing funding: send this month\'s claim', 'Money', 'admissions', 'monthly', { dom: 24, overrides: { 12: 14, 3: 12 } }, 45,
+    { prep: 10, statutory: true, link: '/funding.html?full=1', detail: 'The portal closes on the 24th (14 December and 12 March close early).' }),
+  J('funding-paid-check', 'Ealing funding: check last month\'s payment arrived', 'Money', 'owner', 'monthly', { dom: 12 }, 10,
+    { prep: 0, confirmed: false, link: '/money.html', detail: 'Ealing pays around the 10th. The date moves month to month.' }),
+  J('fire-drill', 'Fire drill, and write it up', 'Compliance & safeguarding', 'deputy', 'monthly', { dom: 10 }, 30,
+    { prep: 7, statutory: true, confirmed: false, source: 'brief' }),
+  J('first-aid-dbs-check', 'First aid and DBS: check what expires in the next 3 months', 'Compliance & safeguarding', 'manager', 'monthly', { dom: 5 }, 20,
+    { prep: 4, statutory: true, source: 'brief' }),
+  J('policy-reviews', 'Policy reviews: this month\'s batch', 'Compliance & safeguarding', 'manager', 'monthly', { dom: 20 }, 60,
+    { prep: 14, link: '/policies-workspace.html', source: 'brief' }),
+  J('room-ratio-review', 'Room ratio review: next month\'s bookings against staff', 'Staff & HR', 'deputy', 'monthly', { dom: 18 }, 30,
+    { prep: 7, source: 'brief' }),
+  J('sen-register-review', 'SEN register review with the SENCO', 'Children & families', 'manager', 'monthly', { dom: 8 }, 30,
+    { prep: 6, source: 'monthly-checklist' }),
+  J('kitchen-logs-review', 'Kitchen, fridge and freezer logs: review the month', 'Compliance & safeguarding', 'deputy', 'monthly', { dom: 27 }, 15,
+    { prep: 5, source: 'monthly-checklist' }),
+
+  // ── every term / half term ──
+  J('funding-headcount-tick', 'Funding headcount: check it and tick it', 'Money', 'owner', 'before_anchor',
+    { anchor: 'funding_headcount', working_days: 10, approve_working_days: 3 }, 30,
+    { pack: 'funding_headcount', link: '/signoff-packs.html', statutory: true, source: 'brief',
+      detail: 'Wren has the headcount ready 10 working days before the headcount date. The portal Submit stays your click.' }),
+  J('funding-declarations', 'Funding declarations out to families; codes reconfirmed', 'Money', 'admissions', 'termly', { from: 'start', offset_days: 0 }, 60,
+    { prep: 14, statutory: true, link: '/funding.html?full=1' }),
+  J('two-year-checks', 'Two-year progress checks due this term', 'Children & families', 'manager', 'termly', { from: 'start', offset_days: 21 }, 60,
+    { prep: 14, statutory: true, source: 'brief' }),
+  J('termly-assessment', 'Termly assessment point and parent consultations', 'Children & families', 'manager', 'termly', { from: 'end', offset_days: -21 }, 120,
+    { prep: 21, confirmed: false }),
+  J('ofsted-sef', 'Ofsted self-evaluation: update it', 'Compliance & safeguarding', 'owner', 'termly', { from: 'start', offset_days: 28 }, 60,
+    { prep: 21, link: '/inspection-toolkit.html', source: 'brief' }),
+  J('cpd-topic', 'Next half-term\'s CPD topic: choose the articles for the room meetings', 'Staff & HR', 'manager', 'half_termly', { from: 'start', offset_days: -7 }, 30,
+    { prep: 14 }),
+
+  // ── every year ──
+  J('ct61', 'CT61 for the quarter, if needed', 'Money', 'owner', 'months', { months: [1, 4, 7, 10], day: 14 }, 15, { prep: 10, statutory: true }),
+  J('bank-reconsent', 'Bank connection: give consent again (about every 90 days)', 'Money', 'owner', 'months', { months: [3, 6, 9, 12], day: 28 }, 10,
+    { prep: 7, confirmed: false }),
+  J('reception-reminder', 'Remind families: Reception applications close on 15 January', 'Children & families', 'admissions', 'months', { months: [1], day: 5 }, 15, { prep: 14 }),
+  J('eyfs-census', 'DfE early years census (Synergy, under My Details)', 'Compliance & safeguarding', 'admissions', 'months', { months: [1], day: 15 }, 60,
+    { prep: 10, statutory: true, confirmed: false }),
+  J('funding-rates', 'Ealing publishes next year\'s funding rates: update the fee model', 'Money', 'owner', 'months', { months: [1], day: 20 }, 30,
+    { prep: 0, confirmed: false, link: '/fee-sandbox.html' }),
+  J('appraisals', 'Appraisals', 'Staff & HR', 'manager', 'months', { months: [3], day: 15 }, 240, { prep: 28, confirmed: false }),
+  J('new-tax-year', 'New tax year: new funding rates and fees', 'Money', 'owner', 'months', { months: [4], day: 6 }, 90, { prep: 21, statutory: true }),
+  J('ra-policy-annual', 'Annual review of risk assessments and policies', 'Compliance & safeguarding', 'manager', 'months', { months: [4], day: 20 }, 180,
+    { prep: 28, confirmed: false }),
+  J('accounts-companies-house', 'Accounts due at Companies House', 'Money', 'owner', 'months', { months: [6], day: 30 }, 30, { prep: 28, statutory: true }),
+  J('corporation-tax', 'Corporation Tax due', 'Money', 'owner', 'months', { months: [7], day: 1 }, 15, { prep: 14, statutory: true }),
+  J('august-cash', 'Plan cash for August: no funding is paid for about nine weeks', 'Money', 'owner', 'months', { months: [7], day: 5 }, 30, { prep: 21 }),
+  J('summer-reports', 'Summer reports and assessment point', 'Children & families', 'manager', 'months', { months: [7], day: 2 }, 120, { prep: 21, confirmed: false }),
+  J('leavers-transition', 'School leavers: transition reports to schools', 'Children & families', 'manager', 'months', { months: [7], day: 12 }, 120, { prep: 21 }),
+  J('september-plan', 'Plan September rooms, ratios and starters', 'Children & families', 'deputy', 'months', { months: [8], day: 20 }, 120, { prep: 21 }),
+  J('year-end', 'Company year end: books to the accountant', 'Money', 'owner', 'months', { months: [9], day: 30 }, 60, { prep: 14, statutory: true }),
+  J('insurance-renewal', 'Insurance renewal', 'Compliance & safeguarding', 'owner', 'months', { months: [10], day: 15 }, 45,
+    { prep: 28, statutory: true, confirmed: false }),
+];
+
+module.exports = { SEED };

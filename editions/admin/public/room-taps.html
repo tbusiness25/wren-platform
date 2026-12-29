@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <!-- b685 (2026-12-01) — this page now lives in Building → Door and fobs → Room taps (/roost/building.html#tab=door/taps).
+     Opened on its own (an old link or bookmark) it goes there, keeping its query and #hash;
+     the tab loads it with ?embed=1 and it runs unchanged. Last standalone version: this file's .bak-b685-20261201 copy. -->
+<script data-b685-guard>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1'){var s=location.search.replace(/^\?/,'');location.replace("/roost/building.html"+(s?'?'+s:'')+"#tab=door/taps"+(location.hash.length>1?'&h='+encodeURIComponent(location.hash.slice(1)):''));}}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="wren-edition" content="admin">
+  <title>Room taps — Roost</title>
+  <link rel="stylesheet" href="/css/wren.css">
+  <script src="/js/wren-theme.js?v=b351"></script>
+  <link rel="stylesheet" href="/css/wren-shell-v2.css">
+  <link rel="stylesheet" href="/css/design-tokens.css">
+  <script src="/icons/wren-icons.js?v=b146" defer></script>
+  <script src="/js/wren-shell-v2.js" defer></script>
+  <!-- b680 (2026-12-01) — staff tap in and out of rooms with their fobs. Who is in each room
+       now against the children signed in, the readers, the fobs and the unknown-fob list.
+       /api/tap-readers (managers; writes Roost-only). Tokens only. -->
+  <style>
+    #rt-page { max-width: 1100px; margin: 0 auto; padding: 16px; color: var(--c-text); }
+    #rt-page [hidden] { display: none !important; }
+    #rt-page h1 { font-size: 1.5rem; margin: 0 0 4px; }
+    #rt-page h2 { font-size: 1.1rem; margin: 0 0 10px; }
+    #rt-page .rt-sub { color: var(--c-muted); margin: 0 0 16px; font-size: .95rem; line-height: 1.45; }
+    #rt-page .rt-hint { font-size: .85rem; color: var(--c-muted); margin: 6px 0 0; line-height: 1.45; }
+    #rt-page .rt-card { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 12px; padding: 16px; margin-bottom: 16px; min-width: 0; }
+    #rt-page .rt-btn { min-height: 44px; border-radius: 10px; padding: 8px 14px; font-size: .92rem; font-weight: 700; cursor: pointer;
+      border: 1px solid var(--c-border); background: transparent; color: var(--c-text); font-family: inherit; }
+    #rt-page .rt-btn.primary { background: var(--c-blue); border-color: var(--c-blue); color: var(--c-surface); }
+    #rt-page .rt-btn.danger { border-color: var(--c-red); color: var(--c-red); }
+    #rt-page .rt-btn:disabled { opacity: .5; cursor: default; }
+    #rt-page input[type=text], #rt-page input[type=date], #rt-page select { min-height: 44px; font-size: 1rem; padding: 6px 8px; border-radius: 8px;
+      border: 1px solid var(--c-border); background: var(--c-bg); color: var(--c-text); font-family: inherit; box-sizing: border-box; max-width: 100%; }
+    #rt-page label.rt-l { display: block; font-size: .82rem; font-weight: 700; margin-bottom: 4px; color: var(--c-muted); }
+
+    .rt-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    #rt-page .rt-tabs .rt-btn[aria-selected=true] { background: var(--c-text); color: var(--c-bg); border-color: var(--c-text); }
+    .rt-badge { display: inline-block; min-width: 1.4em; padding: 0 6px; margin-left: 6px; border-radius: 999px; background: var(--c-amber); color: var(--c-on-fill); font-size: .78rem; text-align: center; }
+
+    .rt-rooms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; }
+    .rt-room { border: 2px solid var(--c-border); border-radius: 14px; padding: 16px; background: var(--c-surface); min-width: 0; }
+    .rt-room.ok { border-color: var(--c-green); }
+    .rt-room.short { border-color: var(--c-red); }
+    .rt-room.no_reader { border-style: dashed; }
+    .rt-room h3 { margin: 0 0 6px; font-size: 1.2rem; }
+    .rt-verdict { font-weight: 800; font-size: 1.05rem; margin: 0 0 10px; }
+    .rt-room.ok .rt-verdict { color: var(--c-green); }
+    .rt-room.short .rt-verdict { color: var(--c-red); }
+    .rt-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+    .rt-num { border: 1px solid var(--c-border); border-radius: 10px; padding: 8px; text-align: center; min-width: 0; }
+    .rt-num b { display: block; font-size: 1.5rem; line-height: 1.2; }
+    .rt-num span { font-size: .75rem; color: var(--c-muted); }
+    .rt-people { list-style: none; margin: 0; padding: 0; }
+    .rt-people li { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--c-border); font-size: .95rem; }
+    .rt-people li span { color: var(--c-muted); font-size: .85rem; white-space: nowrap; }
+    .rt-tag { font-size: .72rem; border: 1px solid var(--c-border); border-radius: 999px; padding: 1px 7px; color: var(--c-muted); margin-left: 6px; white-space: nowrap; }
+
+    .rt-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 12px 0; border-top: 1px solid var(--c-border); }
+    .rt-row:first-of-type { border-top: 0; }
+    .rt-row .rt-main { min-width: 0; flex: 1 1 220px; }
+    .rt-row .rt-main b { overflow-wrap: anywhere; }
+    .rt-row .rt-meta { font-size: .85rem; color: var(--c-muted); line-height: 1.45; overflow-wrap: anywhere; }
+    .rt-row .rt-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .rt-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c-muted); margin-right: 6px; }
+    .rt-dot.on { background: var(--c-green); } .rt-dot.off { background: var(--c-red); }
+    .rt-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; align-items: end; }
+    .rt-secret { border: 2px solid var(--c-amber); border-radius: 12px; padding: 14px; margin-top: 14px; }
+    .rt-secret code { display: block; font-size: 1rem; padding: 10px; border-radius: 8px; background: var(--c-bg); border: 1px solid var(--c-border); overflow-wrap: anywhere; user-select: all; margin: 6px 0 10px; }
+    .rt-msg { min-height: 1.3em; font-weight: 600; font-size: .92rem; margin-top: 8px; }
+    .rt-msg.bad { color: var(--c-red); } .rt-msg.good { color: var(--c-green); }
+    .rt-table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+    .rt-table th, .rt-table td { text-align: left; padding: 8px 6px; border-top: 1px solid var(--c-border); vertical-align: top; }
+    .rt-table th { font-size: .78rem; color: var(--c-muted); border-top: 0; }
+    .rt-scroll { overflow-x: auto; }
+  </style>
+</head>
+<body>
+<div id="rt-page">
+  <h1>Room taps</h1>
+  <p class="rt-sub">Staff tap their fob on the reader by the door when they go into a room and when they come out. Wren then knows who is in each room, so the ratios below are live.</p>
+
+  <div class="rt-card" id="rt-denied" hidden>
+    <h2>Managers only</h2>
+    <p class="rt-hint">Room taps are staff records. Ask the owner if you need to see this page.</p>
+  </div>
+
+  <div id="rt-main" hidden>
+    <div class="rt-tabs" role="tablist">
+      <button class="rt-btn" role="tab" data-tab="live" aria-selected="true">Rooms now</button>
+      <button class="rt-btn" role="tab" data-tab="readers" aria-selected="false">Readers</button>
+      <button class="rt-btn" role="tab" data-tab="fobs" aria-selected="false">Fobs</button>
+      <button class="rt-btn" role="tab" data-tab="unknown" aria-selected="false">Unknown fobs<span class="rt-badge" id="rt-unk-n" hidden></span></button>
+      <button class="rt-btn" role="tab" data-tab="history" aria-selected="false">Taps</button>
+    </div>
+
+    <!-- Rooms now -->
+    <section data-pane="live">
+      <div class="rt-rooms" id="rt-rooms"></div>
+      <div class="rt-card" style="margin-top:16px">
+        <h2>Clocked in, not in a room</h2>
+        <ul class="rt-people" id="rt-else"></ul>
+        <p class="rt-hint">On a break, in the office or the kitchen, or they have not tapped. Children are counted from the register (signed in, not signed out). The numbers refresh every 20 seconds.</p>
+      </div>
+    </section>
+
+    <!-- Readers -->
+    <section data-pane="readers" hidden>
+      <div class="rt-card">
+        <h2>Readers</h2>
+        <div id="rt-readers"></div>
+      </div>
+      <div class="rt-card">
+        <h2>Add a reader</h2>
+        <div class="rt-form">
+          <div><label class="rt-l" for="rt-r-type">What is it?</label>
+            <select id="rt-r-type">
+              <option value="room_esphome">Wi-Fi reader by a room door</option>
+              <option value="room_wedge">USB reader on a room tablet</option>
+              <option value="door_dahua">Front door panel</option>
+            </select></div>
+          <div><label class="rt-l" for="rt-r-label">Name</label><input type="text" id="rt-r-label" placeholder="Baby Room door" maxlength="80"></div>
+          <div id="rt-r-roomwrap"><label class="rt-l" for="rt-r-room">Room</label><select id="rt-r-room"></select></div>
+          <div id="rt-r-dirwrap" hidden><label class="rt-l" for="rt-r-dir">A tap at the door means</label>
+            <select id="rt-r-dir"><option value="in">Clock in</option><option value="both">Clock in, then out, in turn</option><option value="out">Clock out</option></select></div>
+          <div><button class="rt-btn primary" id="rt-r-add">Add reader</button></div>
+        </div>
+        <div class="rt-msg" id="rt-r-msg"></div>
+        <div class="rt-secret" id="rt-secret" hidden>
+          <b>Copy these now. The secret is shown once and Wren does not keep it.</b>
+          <div class="rt-hint">Reader id</div><code id="rt-s-id"></code>
+          <div class="rt-hint">Secret</div><code id="rt-s-secret"></code>
+          <div class="rt-hint" id="rt-s-how"></div>
+          <button class="rt-btn" id="rt-s-done" style="margin-top:10px">I have copied them</button>
+        </div>
+      </div>
+      <div class="rt-card">
+        <h2>How taps count</h2>
+        <p class="rt-hint" id="rt-rules"></p>
+      </div>
+    </section>
+
+    <!-- Fobs -->
+    <section data-pane="fobs" hidden>
+      <div class="rt-card">
+        <h2>Who holds which fob</h2>
+        <p class="rt-hint" style="margin:0 0 10px">The easy way to give someone a fob: tap the new fob on any reader, then open <b>Unknown fobs</b> and choose who it belongs to. Fobs that open the front door are added and taken off in <a href="/roost/building.html?wm=door/access">Door &amp; access</a>.</p>
+        <div id="rt-fobs"></div>
+      </div>
+      <div class="rt-card">
+        <h2>Add a fob by its number</h2>
+        <div class="rt-form">
+          <div><label class="rt-l" for="rt-f-staff">Who</label><select id="rt-f-staff"></select></div>
+          <div><label class="rt-l" for="rt-f-uid">Fob number</label><input type="text" id="rt-f-uid" autocomplete="off" maxlength="40"></div>
+          <div><label class="rt-l" for="rt-f-label">Note (optional)</label><input type="text" id="rt-f-label" placeholder="Blue fob" maxlength="100"></div>
+          <div><button class="rt-btn primary" id="rt-f-add">Add fob</button></div>
+        </div>
+        <div class="rt-msg" id="rt-f-msg"></div>
+      </div>
+    </section>
+
+    <!-- Unknown fobs -->
+    <section data-pane="unknown" hidden>
+      <div class="rt-card">
+        <h2>Fobs nobody holds yet</h2>
+        <p class="rt-hint" style="margin:0 0 10px">A fob that was tapped but is not registered. It made no clock record. Choose who it belongs to and it works from the next tap.</p>
+        <div id="rt-unknown"></div>
+        <div class="rt-msg" id="rt-u-msg"></div>
+      </div>
+    </section>
+
+    <!-- Taps -->
+    <section data-pane="history" hidden>
+      <div class="rt-card">
+        <h2>Taps</h2>
+        <div class="rt-form" style="margin-bottom:12px">
+          <div><label class="rt-l" for="rt-h-date">Day</label><input type="date" id="rt-h-date"></div>
+          <div><label class="rt-l" for="rt-h-staff">Who</label><select id="rt-h-staff"><option value="">Everyone</option></select></div>
+        </div>
+        <div class="rt-scroll"><table class="rt-table"><thead><tr><th>Time</th><th>Who</th><th>What</th><th>Reader</th></tr></thead><tbody id="rt-hist"></tbody></table></div>
+        <p class="rt-hint" id="rt-h-keep"></p>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var API = '/api/tap-readers';
+  var S = { tab: 'live', readers: null, rooms: [], staff: [], settings: {} };
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function errText(e, fallback) { return (e && (e.message || (typeof e.error === 'string' && e.error))) || fallback; }
+  function time(ts) { return ts ? new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' }) : ''; }
+  function when(ts) {
+    if (!ts) return 'never';
+    var d = new Date(ts), mins = Math.round((Date.now() - d.getTime()) / 60000);
+    if (mins < 1) return 'just now';
+    if (mins < 60) return mins + ' min ago';
+    if (mins < 24 * 60) return 'today ' + time(ts);
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Europe/London' }) + ' ' + time(ts);
+  }
+  function msg(id, text, good) { var el = $(id); el.textContent = text || ''; el.className = 'rt-msg ' + (text ? (good ? 'good' : 'bad') : ''); }
+  function role(r) { return String(r || '').replace(/_/g, ' '); }
+
+  // ── Rooms now ──────────────────────────────────────────────────────────
+  function verdict(r) {
+    if (r.status === 'no_reader') return 'No reader on this room yet';
+    if (r.status === 'empty') return 'No children signed in';
+    if (r.status === 'ok') return 'In ratio';
+    return 'Short by ' + r.short_by + (r.short_by === 1 ? ' member of staff' : ' staff');
+  }
+  function loadLive() {
+    return Wren.api(API + '/live').then(function (d) {
+      $('rt-rooms').innerHTML = d.rooms.map(function (r) {
+        return '<div class="rt-room ' + esc(r.status) + '">' +
+          '<h3>' + esc(r.room) + '</h3>' +
+          '<p class="rt-verdict">' + esc(verdict(r)) + '</p>' +
+          '<div class="rt-nums">' +
+            '<div class="rt-num"><b>' + r.children + '</b><span>children in</span></div>' +
+            '<div class="rt-num"><b>' + r.staff_counting + '</b><span>staff counting</span></div>' +
+            '<div class="rt-num"><b>' + r.required + '</b><span>staff needed</span></div>' +
+          '</div>' +
+          '<ul class="rt-people">' + (r.staff.length ? r.staff.map(function (s) {
+            return '<li><div>' + esc(s.name) + (s.counts_on_ratio ? '' : '<span class="rt-tag">not counted in ratio</span>') + '</div><span>in since ' + esc(time(s.since)) + '</span></li>';
+          }).join('') : '<li><div class="rt-hint" style="margin:0">Nobody has tapped in.</div></li>') + '</ul>' +
+          (r.children ? '<p class="rt-hint">Under 2: ' + r.bands.under2 + ' · two-year-olds: ' + r.bands.two + ' · 3 and over: ' + r.bands.threePlus + '</p>' : '') +
+        '</div>';
+      }).join('');
+      $('rt-else').innerHTML = d.not_in_a_room.length ? d.not_in_a_room.map(function (s) {
+        return '<li><div>' + esc(s.name) + '<span class="rt-tag">' + esc(role(s.role)) + '</span></div><span>clocked in ' + esc(time(s.since)) + '</span></li>';
+      }).join('') : '<li><div class="rt-hint" style="margin:0">Nobody.</div></li>';
+      $('rt-main').hidden = false; $('rt-denied').hidden = true;
+    });
+  }
+
+  // ── Readers ────────────────────────────────────────────────────────────
+  var KIND = { 'room/esphome': 'Wi-Fi reader by a room door', 'room/wedge': 'USB reader on a room tablet', 'door/dahua': 'Front door panel', 'room/screen': 'USB reader on a room board (b690)', 'door/screen': 'USB reader on the Office board (b690)' };
+  var DIR = { 'in': 'a tap clocks in', 'out': 'a tap clocks out', 'both': 'taps clock in, then out, in turn' };
+  function loadReaders() {
+    return Wren.api(API + '/readers').then(function (d) {
+      S.readers = d.readers; S.rooms = d.rooms; S.settings = d.settings;
+      $('rt-r-room').innerHTML = d.rooms.map(function (r) { return '<option value="' + r.id + '">' + esc(r.name) + '</option>'; }).join('');
+      $('rt-readers').innerHTML = d.readers.length ? d.readers.map(function (r) {
+        return '<div class="rt-row"><div class="rt-main"><span class="rt-dot ' + (r.is_active ? 'on' : 'off') + '"></span><b>' + esc(r.label) + '</b>' +
+          '<div class="rt-meta">' + esc(KIND[r.kind + '/' + r.transport] || r.kind) + ' · ' + (r.kind === 'room' ? esc(r.room || '') : esc(DIR[r.direction])) +
+          ' · id <code>' + esc(r.reader_id) + '</code><br>Last tap ' + esc(when(r.last_seen)) + (r.is_active ? '' : ' · <b>switched off</b>') +
+          (r.last_refused ? ' · last refused ' + esc(when(r.last_refused)) : '') + '</div></div>' +
+          '<div class="rt-acts">' +
+            '<button class="rt-btn" data-act="toggle" data-id="' + r.id + '" data-on="' + (r.is_active ? 1 : 0) + '">' + (r.is_active ? 'Switch off' : 'Switch on') + '</button>' +
+            '<button class="rt-btn" data-act="secret" data-id="' + r.id + '">New secret</button>' +
+          '</div></div>';
+      }).join('') : '<p class="rt-hint">No readers yet. Add one below when the hardware arrives.</p>';
+      $('rt-rules').innerHTML =
+        'The first tap of the day clocks the person in, if they have not clocked in already. ' +
+        (d.settings.room_out_is_break
+          ? 'Tapping <b>out</b> of a room starts a break and tapping back in ends it: the time between is taken off worked time, like any other clock out and in. '
+          : 'Tapping out of a room does <b>not</b> clock anyone out: it only changes who is in the room. ') +
+        'Tapping into a different room is a move, not a break. ' +
+        'The alarm: “first staff fob at the door disarms the alarm” is <b>' + (d.settings.door_first_fob_disarms_alarm ? 'on, but only writes down what it would do' : 'off') + '</b> until the alarm is connected. ' +
+        'Tap records are kept for ' + d.settings.retention_months + ' months.';
+      $('rt-h-keep').textContent = 'Tap records are staff records. Each person can see their own in Seed. They are kept for ' + d.settings.retention_months + ' months, then removed.';
+    });
+  }
+  function showSecret(r, secret) {
+    $('rt-s-id').textContent = r.reader_id; $('rt-s-secret').textContent = secret;
+    $('rt-s-how').textContent = r.transport === 'wedge'
+      ? 'On the room tablet open Nest → More → Tap In / Out (fob) and type both in. The tablet must be an enrolled Nest tablet.'
+      : r.transport === 'dahua'
+        ? 'These go in the door bridge settings (TAP_READER_ID and TAP_READER_SECRET). Ask Claude to do this step.'
+        : 'These go in the reader\'s ESPHome file: reader_id at the top, and the secret as wren_reader_secret in secrets.yaml.';
+    $('rt-secret').hidden = false;
+    $('rt-secret').scrollIntoView({ block: 'nearest' });
+  }
+  $('rt-r-type').addEventListener('change', function () {
+    var door = this.value === 'door_dahua';
+    $('rt-r-roomwrap').hidden = door; $('rt-r-dirwrap').hidden = !door;
+    if (door && !$('rt-r-label').value) $('rt-r-label').value = 'Front door';
+  });
+  $('rt-r-add').addEventListener('click', function () {
+    var b = this; b.disabled = true; msg('rt-r-msg', '');
+    Wren.api(API + '/readers', { method: 'POST', body: { type: $('rt-r-type').value, label: $('rt-r-label').value, room_id: Number($('rt-r-room').value), direction: $('rt-r-dir').value } })
+      .then(function (r) { $('rt-r-label').value = ''; showSecret(r.reader, r.secret); return loadReaders(); })
+      .catch(function (e) { msg('rt-r-msg', errText(e, 'That did not work.')); })
+      .then(function () { b.disabled = false; });
+  });
+  $('rt-s-done').addEventListener('click', function () { $('rt-s-id').textContent = ''; $('rt-s-secret').textContent = ''; $('rt-secret').hidden = true; });
+  $('rt-readers').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button[data-act]'); if (!b) return;
+    var id = b.getAttribute('data-id');
+    if (b.getAttribute('data-act') === 'toggle') {
+      var on = b.getAttribute('data-on') === '1';
+      if (on && !confirm('Switch this reader off? Taps on it will be refused until you switch it back on.')) return;
+      Wren.api(API + '/readers/' + id, { method: 'PATCH', body: { is_active: !on } }).then(loadReaders).catch(function (e) { msg('rt-r-msg', errText(e, 'That did not work.')); });
+    } else {
+      if (!confirm('Make a new secret? The reader will stop working until the new secret is put into it.')) return;
+      Wren.api(API + '/readers/' + id + '/secret', { method: 'POST', body: {} }).then(function (r) { showSecret(r.reader, r.secret); }).catch(function (e) { msg('rt-r-msg', errText(e, 'That did not work.')); });
+    }
+  });
+
+  // ── Fobs ───────────────────────────────────────────────────────────────
+  function staffOptions(first) { return (first || '') + S.staff.map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + '</option>'; }).join(''); }
+  function loadFobs() {
+    return Wren.api(API + '/fobs').then(function (d) {
+      S.staff = d.staff;
+      $('rt-f-staff').innerHTML = staffOptions('<option value="">Choose…</option>');
+      var keep = $('rt-h-staff').value; $('rt-h-staff').innerHTML = staffOptions('<option value="">Everyone</option>'); $('rt-h-staff').value = keep;
+      $('rt-fobs').innerHTML = d.staff.map(function (s) {
+        return '<div class="rt-row"><div class="rt-main"><b>' + esc(s.name) + '</b><span class="rt-tag">' + esc(role(s.role)) + '</span>' +
+          '<div class="rt-meta">' + (s.fobs.length ? s.fobs.map(function (f) {
+            return 'Fob ' + esc(f.fob) + (f.label ? ' (' + esc(f.label) + ')' : '') + (f.on_front_door ? ' · opens the front door' : '') + ' · last tap ' + esc(when(f.last_tap));
+          }).join('<br>') : 'No fob') + '</div></div>' +
+          '<div class="rt-acts">' + s.fobs.map(function (f) {
+            return '<button class="rt-btn danger" data-fob="' + f.id + '" data-door="' + (f.on_front_door ? 1 : 0) + '">Take off ' + esc(f.fob) + '</button>';
+          }).join('') + '</div></div>';
+      }).join('');
+    });
+  }
+  $('rt-fobs').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button[data-fob]'); if (!b) return;
+    if (b.getAttribute('data-door') === '1') { alert('This fob also opens the front door. Take it off in Door & access, which removes it from the door panel as well.'); location.href = '/roost/building.html?wm=door/access'; return; }
+    if (!confirm('Take this fob off this person? Wren will stop recognising it.')) return;
+    Wren.api(API + '/fobs/' + b.getAttribute('data-fob') + '/unassign', { method: 'POST', body: {} }).then(loadFobs)
+      .catch(function (e) { alert(errText(e, 'That did not work.')); });
+  });
+  $('rt-f-add').addEventListener('click', function () {
+    var b = this; b.disabled = true; msg('rt-f-msg', '');
+    Wren.api(API + '/fobs', { method: 'POST', body: { staff_id: Number($('rt-f-staff').value), fob_uid: $('rt-f-uid').value, label: $('rt-f-label').value } })
+      .then(function () { $('rt-f-uid').value = ''; $('rt-f-label').value = ''; msg('rt-f-msg', 'Added.', true); return Promise.all([loadFobs(), loadUnknown()]); })
+      .catch(function (e) { msg('rt-f-msg', errText(e, 'That did not work.')); })
+      .then(function () { b.disabled = false; });
+  });
+
+  // ── Unknown fobs ───────────────────────────────────────────────────────
+  function loadUnknown() {
+    return Wren.api(API + '/unknown').then(function (d) {
+      var n = d.unknown.length; $('rt-unk-n').hidden = !n; $('rt-unk-n').textContent = n;
+      $('rt-unknown').innerHTML = n ? d.unknown.map(function (u) {
+        return '<div class="rt-row"><div class="rt-main"><b>Fob ' + esc(u.fob) + '</b>' +
+          '<div class="rt-meta">Tapped ' + u.taps + (u.taps === 1 ? ' time' : ' times') + ' · last ' + esc(when(u.last_seen)) + (u.reader ? ' at ' + esc(u.reader) : '') + '</div></div>' +
+          '<div class="rt-acts"><select aria-label="Who holds this fob" data-who="' + u.id + '">' + staffOptions('<option value="">Who holds it?</option>') + '</select>' +
+          '<button class="rt-btn primary" data-assign="' + u.id + '">Register</button>' +
+          '<button class="rt-btn" data-dismiss="' + u.id + '">Not ours</button></div></div>';
+      }).join('') : '<p class="rt-hint">None. When a new fob is tapped on any reader it appears here.</p>';
+    });
+  }
+  $('rt-unknown').addEventListener('click', function (ev) {
+    var a = ev.target.closest('button[data-assign]'), d = ev.target.closest('button[data-dismiss]');
+    if (a) {
+      var id = a.getAttribute('data-assign'), who = $('rt-unknown').querySelector('select[data-who="' + id + '"]').value;
+      if (!who) return msg('rt-u-msg', 'Choose who holds it first.');
+      a.disabled = true;
+      Wren.api(API + '/unknown/' + id + '/assign', { method: 'POST', body: { staff_id: Number(who) } })
+        .then(function (r) { msg('rt-u-msg', 'Registered to ' + r.name + '. ' + r.door_note, true); return Promise.all([loadUnknown(), loadFobs()]); })
+        .catch(function (e) { a.disabled = false; msg('rt-u-msg', errText(e, 'That did not work.')); });
+    } else if (d) {
+      Wren.api(API + '/unknown/' + d.getAttribute('data-dismiss') + '/dismiss', { method: 'POST', body: {} }).then(loadUnknown)
+        .catch(function (e) { msg('rt-u-msg', errText(e, 'That did not work.')); });
+    }
+  });
+
+  // ── Taps ───────────────────────────────────────────────────────────────
+  var WHAT = { room_in: 'Into the room', room_out: 'Out of the room', room_move: 'Moved room', clock_in: 'Clocked in at the door', clock_out: 'Clocked out at the door',
+               unknown_fob: 'Unknown fob', repeat: 'Read twice (ignored)', inactive_fob: 'Fob switched off (refused)' };
+  function loadHistory() {
+    var q = '?date=' + encodeURIComponent($('rt-h-date').value) + ($('rt-h-staff').value ? '&staff_id=' + encodeURIComponent($('rt-h-staff').value) : '');
+    return Wren.api(API + '/history' + q).then(function (d) {
+      $('rt-hist').innerHTML = d.taps.length ? d.taps.map(function (t) {
+        return '<tr><td>' + esc(time(t.at)) + '</td><td>' + esc(t.name || '—') + '</td><td>' + esc(WHAT[t.outcome] || t.outcome) +
+          (t.room && /^room_/.test(t.outcome) ? ': ' + esc(t.room) : '') + (t.is_break ? (t.outcome === 'room_out' ? ' (break starts)' : ' (break ends)') : '') +
+          '</td><td>' + esc(t.reader || '') + '</td></tr>';
+      }).join('') : '<tr><td colspan="4" class="rt-hint">No taps on this day.</td></tr>';
+    });
+  }
+  $('rt-h-date').addEventListener('change', loadHistory);
+  $('rt-h-staff').addEventListener('change', loadHistory);
+
+  // ── Tabs ───────────────────────────────────────────────────────────────
+  function show(tab) {
+    S.tab = tab;
+    document.querySelectorAll('#rt-page [data-tab]').forEach(function (b) { b.setAttribute('aria-selected', b.getAttribute('data-tab') === tab ? 'true' : 'false'); });
+    document.querySelectorAll('#rt-page [data-pane]').forEach(function (p) { p.hidden = p.getAttribute('data-pane') !== tab; });
+    if (tab === 'live') loadLive();
+    if (tab === 'readers') loadReaders();
+    if (tab === 'fobs') loadFobs();
+    if (tab === 'unknown') loadFobs().then(loadUnknown);
+    if (tab === 'history') loadHistory();
+    try { history.replaceState(null, '', '#' + tab); } catch (e) {}
+  }
+  document.querySelector('#rt-page .rt-tabs').addEventListener('click', function (ev) { var b = ev.target.closest('[data-tab]'); if (b) show(b.getAttribute('data-tab')); });
+
+  function boot() {
+    $('rt-h-date').value = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
+    loadLive().then(function () {
+      loadReaders(); loadFobs().then(loadUnknown);
+      var want = (location.hash || '').slice(1);
+      if (['readers', 'fobs', 'unknown', 'history'].indexOf(want) >= 0) show(want);
+    }).catch(function (e) {
+      $('rt-main').hidden = true; $('rt-denied').hidden = false;
+      if (e && e.error === 'not_ready') { $('rt-denied').querySelector('h2').textContent = 'Not set up yet'; $('rt-denied').querySelector('p').textContent = errText(e, ''); }
+      else if (!(e && (e.error === 'forbidden' || e.error === 'roost_restricted'))) { $('rt-denied').querySelector('h2').textContent = 'Room taps could not be loaded'; $('rt-denied').querySelector('p').textContent = errText(e, 'Try again in a minute.'); }
+    });
+    setInterval(function () { if (document.visibilityState !== 'hidden' && S.tab === 'live') loadLive().catch(function () {}); }, 20000);
+  }
+  // CLAUDE.md rule 7: never load before the shell says it is ready.
+  document.addEventListener('wren:ready', boot);
+}());
+</script>
+</body>
+</html>

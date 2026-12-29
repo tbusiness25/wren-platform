@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="UTF-8">
+<!-- b685 (2026-12-01) — this page now lives in Money → Funding → Portal export (/roost/money.html#tab=funding/portal-export).
+     Opened on its own (an old link or bookmark) it goes there, keeping its query and #hash;
+     the tab loads it with ?embed=1 and it runs unchanged. Last standalone version: this file's .bak-b685-20261201 copy. -->
+<script data-b685-guard>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1'){var s=location.search.replace(/^\?/,'');location.replace("/roost/money.html"+(s?'?'+s:'')+"#tab=funding/portal-export"+(location.hash.length>1?'&h='+encodeURIComponent(location.hash.slice(1)):''));}}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="wren-edition" content="admin">
+<title>Funding portal export — Wren Admin</title>
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script>
+<link rel="stylesheet" href="/css/wren-shell-v2.css">
+<link rel="stylesheet" href="/css/wren-portal-report.css?v=b734">
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js" defer></script>
+<script src="/js/wren-portal-report.js?v=b734" defer></script>
+<style>
+/* b734 — tokens only, no bare hex. The report itself is styled by /css/wren-portal-report.css. */
+.fpe-wrap{max-width:1220px}
+.fpe-wrap .wpr{padding:0;max-width:none}
+.fpe-how{font-size:.9rem;line-height:1.6;color:var(--c-text)}
+.fpe-how ol{margin:6px 0 0;padding-left:1.3em}
+.fpe-bar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end;margin:10px 0 14px}
+.fpe-bar label{display:flex;flex-direction:column;gap:4px;font-size:.82rem;color:var(--c-muted)}
+.fpe-pill{display:inline-block;font-size:.7rem;font-weight:700;border-radius:999px;padding:3px 9px;border:1px solid currentColor;white-space:nowrap;color:var(--c-muted)}
+.fpe-pill.bad{color:var(--c-red)} .fpe-pill.warn{color:var(--c-amber)} .fpe-pill.ok{color:var(--c-green)}
+.fpe-small{font-size:.78rem;color:var(--c-muted);line-height:1.45}
+.fpe-neg{color:var(--c-red);font-weight:700}
+/* Print: Roost scrolls inside its own pane, so without this only the part on screen would print. Show the report alone, in full. */
+@media print{
+  html,body,#wren-main,.v2-page,.fpe-wrap,#fpe-root,#fpe-view{height:auto!important;max-height:none!important;overflow:visible!important;display:block!important;position:static!important}
+  body *{visibility:hidden}
+  #fpe-view,#fpe-view *{visibility:visible}
+  #fpe-list-box,.page-title{display:none!important}
+  #fpe-view{position:absolute!important;left:0;top:0;width:100%}
+  .wpr-actions,.fpe-bar{display:none!important}
+}
+</style>
+</head>
+<body>
+<div class="v2-page fpe-wrap">
+  <h1 class="page-title">📥 Funding portal export</h1>
+  <div class="wpr" id="fpe-root">
+    <section class="wpr-section" id="fpe-list-box">
+      <h2>Exports from the council portal</h2>
+      <p class="wpr-mut">Each one is a read-only copy of what the council’s funding portal showed, made with the Wren browser extension. Nothing here changes a claim.</p>
+      <div id="fpe-list"><p class="wpr-mut">Loading…</p></div>
+      <details class="fpe-how">
+        <summary>How to make one</summary>
+        <ol>
+          <li>Open the council’s funding portal in Chrome and sign in.</li>
+          <li>Click the Wren icon, then the Funding tab.</li>
+          <li>Press <b>Export the whole portal</b>. Wren reads every page. It only looks: it never presses a button or types.</li>
+          <li>When the report opens, press <b>Send to Wren</b>. It appears in this list.</li>
+        </ol>
+      </details>
+    </section>
+    <div id="fpe-view"></div>
+  </div>
+</div>
+
+<script>
+/* b734 — Roost → Money → Funding → Portal export. Read-only page.
+   The list and each export come from /api/funding-portal/exports; the report is drawn by the same file the
+   extension uses (/js/wren-portal-report.js); "Compare with Wren" is worked out by the server
+   (src/lib/funding-portal-export.js) against the claims page's own figures. */
+const api = (u, o) => Wren.api(u, o);
+const errOf = e => (e && (e.message || e.error)) || 'Something went wrong';
+const $ = id => document.getElementById(id);
+function el(tag, attrs, kids) {
+  const n = document.createElement(tag);
+  Object.entries(attrs || {}).forEach(([k, v]) => { if (v == null || v === false) return; if (k === 'class') n.className = v; else if (k === 'text') n.textContent = v; else if (k === 'on') Object.entries(v).forEach(([e, f]) => n.addEventListener(e, f)); else n.setAttribute(k, v === true ? '' : v); });
+  [].concat(kids || []).forEach(k => { if (k != null) n.appendChild(typeof k === 'string' ? document.createTextNode(k) : k); });
+  return n;
+}
+const when = v => { const d = new Date(v); return isNaN(d) ? '' : d.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); };
+const gbp = n => (n == null ? '' : (n < 0 ? '−£' : '£') + Math.abs(Number(n)).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const hrs = n => (n == null ? '' : Number(n).toLocaleString('en-GB', { maximumFractionDigits: 2 }));
+const signed = (n, f) => (n == null ? '' : n === 0 ? 'same' : (n > 0 ? '+' : '−') + f(Math.abs(n)).replace(/^[−-]/, ''));
+let TOTALS_ONLY = false, LIST = [];
+
+async function loadList() {
+  const box = $('fpe-list');
+  try {
+    const j = await api('/api/funding-portal/exports');
+    TOTALS_ONLY = !!j.totals_only; LIST = j.exports || [];
+    box.textContent = '';
+    if (!LIST.length) { box.appendChild(el('p', { text: 'No exports yet. The steps below make the first one.' })); document.querySelector('.fpe-how').open = true; return; }
+    const ul = el('ul', { class: 'wpr-list' });
+    LIST.forEach(x => {
+      const periods = (x.periods || []).map(p => `${p.label}: ${p.children} children${p.amount != null ? ', ' + gbp(p.amount) : ''}`).join(' · ');
+      ul.appendChild(el('li', { 'data-id': x.id }, [
+        el('span', {}, [el('b', { text: (x.la_name || x.portal_host || 'Portal') + ' · ' + when(x.created_at) }), el('br'),
+          el('span', { class: 'fpe-small', text: `${x.pages} pages, ${x.rows} rows${x.complete ? '' : ' · still arriving or stopped part-way'}${periods ? ' · ' + periods : ''}` })]),
+        el('button', { type: 'button', class: 'wpr-btn', text: 'Open the report', on: { click: () => openExport(x.id) } }),
+        el('button', { type: 'button', class: 'wpr-btn pri', text: 'Compare with Wren', on: { click: () => openCompare(x.id) } }),
+      ]));
+    });
+    box.appendChild(ul);
+    if (TOTALS_ONLY) box.appendChild(el('p', { class: 'wpr-note', text: 'You see totals only. The pages and the child-by-child rows are for the nursery’s managers.' }));
+  } catch (e) { box.textContent = ''; box.appendChild(el('p', { class: 'wpr-note warn', text: 'Could not load the exports: ' + errOf(e) })); }
+}
+
+async function openExport(id) {
+  const view = $('fpe-view'); view.textContent = ''; view.appendChild(el('p', { class: 'wpr-mut', text: 'Opening…' }));
+  try {
+    const exp = await api('/api/funding-portal/exports/' + id);
+    view.textContent = '';
+    const holder = el('div', { id: 'fpe-report' }); view.appendChild(holder);
+    const R = window.WrenPortalReport;
+    const actions = [{ id: 'fpe-compare', label: 'Compare with Wren', primary: true, onClick: () => openCompare(id) }];
+    if (!exp.totals_only) actions.push({ id: 'fpe-xlsx', label: 'Download as a spreadsheet', onClick: () => R.download('funding-portal-export-' + String(exp.created_at).slice(0, 10) + '.xlsx', R.toXlsx(exp)) });
+    actions.push({ id: 'fpe-print', label: 'Print or save as PDF', onClick: () => window.print() });
+    R.render(holder, { meta: Object.assign({}, exp.meta, { finished_at: exp.meta.finished_at || exp.created_at }), pages: exp.pages, summary: exp.summary || undefined },
+      { actions, totalsOnly: exp.totals_only, note: exp.totals_only ? 'Totals only. The pages and the child-by-child rows are for the nursery’s managers.' : null });
+    holder.setAttribute('data-ready', String(id));
+    history.replaceState(null, '', '#' + id);
+    holder.scrollIntoView({ block: 'start' });
+  } catch (e) { view.textContent = ''; view.appendChild(el('p', { class: 'wpr-note warn', text: 'Could not open that export: ' + errOf(e) })); }
+}
+
+const STATUS = { unmatched: ['Not recognised', 'bad'], portal_only: ['Only on the portal', 'bad'], wren_only: ['Only in Wren', 'bad'], differs: ['Differs', 'warn'], same: ['Same', 'ok'] };
+function tbl(headers, rows, numCols) {
+  const t = el('table', { class: 'wpr-table' }, [el('thead', {}, el('tr', {}, headers.map((h, i) => el('th', { scope: 'col', text: h, class: numCols[i] ? 'num' : null })))), el('tbody', {}, rows)]);
+  return el('div', { class: 'wpr-scroll' }, t);
+}
+async function openCompare(id, ym, period) {
+  const view = $('fpe-view'); view.textContent = ''; view.appendChild(el('p', { class: 'wpr-mut', text: 'Comparing with Wren…' }));
+  try {
+    const q = new URLSearchParams(); if (ym) q.set('ym', ym); if (period) q.set('period', period);
+    const c = await api('/api/funding-portal/exports/' + id + '/compare' + (q.toString() ? '?' + q : ''));
+    view.textContent = '';
+    const sec = el('section', { class: 'wpr-section', id: 'fpe-cmp' }, [el('h2', { text: 'Compare with Wren' })]);
+    view.appendChild(sec);
+    const monthSel = el('select', { id: 'fpe-month', 'aria-label': 'Wren claim month' }, (c.months || []).map(m => el('option', { value: m.ym, text: m.label, selected: c.month && c.month.ym === m.ym })));
+    const periodSel = el('select', { id: 'fpe-period', 'aria-label': 'Portal list' }, (c.periods || []).map(p => el('option', { value: p.key, text: `${p.label} (${p.children} children)`, selected: c.period && c.period.key === p.key })));
+    const again = () => openCompare(id, monthSel.value, periodSel.value);
+    monthSel.addEventListener('change', again); periodSel.addEventListener('change', again);
+    sec.appendChild(el('div', { class: 'fpe-bar' }, [el('label', {}, ['The portal’s list', periodSel]), el('label', {}, ['Wren’s claim month', monthSel]),
+      el('button', { type: 'button', class: 'wpr-btn', text: 'Open the report', on: { click: () => openExport(id) } })]));
+    if (c.message) { sec.appendChild(el('p', { class: 'wpr-note warn', text: c.message })); sec.setAttribute('data-ready', String(id)); return; }
+    sec.appendChild(el('p', { class: 'wpr-mut', text: 'Check the two boxes above name the same claim: the portal numbers its months its own way, so Wren does not guess which month a portal list is for.' }));
+
+    // totals per funding type, both sides
+    const trs = (c.totals || []).map(t => el('tr', { class: (t.children_diff || t.amount_diff || t.hours_diff) ? 'wpr-diff' : null }, [
+      el('th', { scope: 'row', text: t.label }),
+      el('td', { class: 'num', text: t.portal.children }), el('td', { class: 'num', text: hrs(t.portal.hours) }), el('td', { class: 'num', text: gbp(t.portal.amount) }),
+      el('td', { class: 'num', text: t.wren.children }), el('td', { class: 'num', text: hrs(t.wren.hours) }), el('td', { class: 'num', text: gbp(t.wren.amount) }),
+      el('td', { class: 'num' + (t.amount_diff ? ' fpe-neg' : ''), text: signed(t.amount_diff, gbp) }),
+    ]));
+    if (c.total) trs.push(el('tr', { class: 'wpr-total' }, [el('th', { scope: 'row', text: 'Total' }),
+      el('td', { class: 'num', text: c.total.portal.children }), el('td', { class: 'num', text: hrs(c.total.portal.hours) }), el('td', { class: 'num', text: gbp(c.total.portal.amount) }),
+      el('td', { class: 'num', text: c.total.wren.children }), el('td', { class: 'num', text: hrs(c.total.wren.hours) }), el('td', { class: 'num', text: gbp(c.total.wren.amount) }),
+      el('td', { class: 'num' + (c.total.amount_diff ? ' fpe-neg' : ''), text: signed(c.total.amount_diff, gbp) })]));
+    sec.appendChild(el('h3', { text: `Totals: ${c.period.label} on the portal, ${c.month.label} in Wren` }));
+    const totals = tbl(['Funding type', 'Portal children', 'Portal hours', 'Portal amount', 'Wren children', 'Wren hours', 'Wren amount', 'Portal less Wren'], trs, [0, 1, 1, 1, 1, 1, 1, 1]);
+    totals.id = 'fpe-totals'; sec.appendChild(totals);
+    if (c.sources) sec.appendChild(el('p', { class: 'fpe-small', text: 'Portal: ' + c.sources.portal + ' Wren: ' + (c.sources.wren || '') }));
+
+    if (c.totals_only) { sec.appendChild(el('p', { class: 'wpr-note', text: 'Totals only. The child-by-child comparison is for the nursery’s managers.' })); sec.setAttribute('data-ready', String(id)); return; }
+    const n = c.counts || {};
+    const bad = (n.differs || 0) + (n.portal_only || 0) + (n.wren_only || 0) + (n.unmatched || 0);
+    sec.appendChild(el('h3', { text: 'Child by child, differences first' }));
+    sec.appendChild(el('p', { id: 'fpe-counts', class: bad ? 'wpr-note warn' : 'wpr-note', text: bad
+      ? `${bad} to look at: ${n.differs || 0} differ, ${n.portal_only || 0} only on the portal, ${n.wren_only || 0} only in Wren, ${n.unmatched || 0} Wren could not recognise. ${n.same || 0} are the same.`
+      : `All ${n.same || 0} children are the same on the portal and in Wren.` }));
+    const side = x => (x ? [x.type_label, hrs(x.hours) + ' h' + (x.weeks ? ` (${hrs(x.hours_week)} × ${hrs(x.weeks)} wk)` : ''), x.amount == null ? '' : gbp(x.amount)] : ['', '', '']);
+    const rows = (c.rows || []).map(r => {
+      const st = STATUS[r.status] || ['', '']; const p = side(r.portal), w = side(r.wren);
+      return el('tr', { class: r.status === 'same' ? null : 'wpr-diff', 'data-status': r.status }, [
+        el('td', {}, [el('span', { class: 'fpe-pill ' + st[1], text: st[0] }), r.diffs && r.diffs.length ? el('div', { class: 'fpe-small', text: r.diffs.join(', ') }) : null]),
+        el('td', {}, [r.portal_name || '', el('div', { class: 'fpe-small', text: [r.child_id != null ? 'Wren child ' + r.child_id : '', r.portal_ref ? 'ref ' + r.portal_ref : '', r.matched_by ? 'matched by ' + r.matched_by : ''].filter(Boolean).join(' · ') })]),
+        el('td', { text: p[0] }), el('td', { class: 'num', text: p[1] }), el('td', { class: 'num', text: p[2] }),
+        el('td', { text: w[0] }), el('td', { class: 'num', text: w[1] }), el('td', { class: 'num', text: w[2] }),
+        el('td', { class: 'num' + (r.amount_diff ? ' fpe-neg' : ''), text: signed(r.amount_diff, gbp) }),
+      ]);
+    });
+    const kids = tbl(['', 'Child', 'Portal type', 'Portal hours', 'Portal amount', 'Wren type', 'Wren hours', 'Wren amount', 'Portal less Wren'], rows, [0, 0, 0, 1, 1, 0, 1, 1, 1]);
+    kids.id = 'fpe-rows'; sec.appendChild(kids);
+    sec.setAttribute('data-ready', String(id));
+    sec.scrollIntoView({ block: 'start' });
+  } catch (e) { view.textContent = ''; view.appendChild(el('p', { class: 'wpr-note warn', text: 'Could not compare: ' + errOf(e) })); }
+}
+
+async function load() {
+  await loadList();
+  const id = parseInt(String(location.hash).replace('#', ''), 10);
+  if (id && LIST.some(x => x.id === id)) openExport(id);
+}
+document.addEventListener('wren:ready', load);
+</script>
+</body>
+</html>

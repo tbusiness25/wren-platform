@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="wren-edition" content="admin">
+<title>Room boards · Roost</title>
+<!-- b690 (2026-12-02) — Settings → Room boards. The wall screens in the Baby Room, Pre-school and
+     the Office: add a board, lay out its widgets on a 12-column grid, preview it with today's real
+     data at its privacy level, sign a screen in with a one-time code, sign it out, post notices.
+     Embedded in /settings.html?tab=room-boards; a standalone visit goes there, like the other
+     embedded settings tools. API: /api/room-boards (src/routes/room-boards.js). The preview is
+     drawn by the same /js/wren-board.js the wall page uses. Tokens only. -->
+<script>
+  if (window.self === window.top && new URLSearchParams(location.search).get('embed') !== '1') {
+    window.location.replace('/settings.html?tab=room-boards');
+  }
+</script>
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script>
+<link rel="stylesheet" href="/css/wren-shell-v2.css">
+<link rel="stylesheet" href="/css/wren-board.css?v=b690">
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js?v=20260922-download" defer></script>
+<script src="/js/wren-board.js?v=b690" defer></script>
+<style>
+  #rb { padding: 16px 20px; max-width: 1320px; color: var(--c-text); }
+  #rb [hidden] { display: none !important; }
+  #rb h1 { font-size: 20px; margin: 0 0 4px; font-family: 'Arial Rounded MT Bold','Nunito',Arial,sans-serif; }
+  #rb h2 { font-size: 16px; margin: 0 0 10px; }
+  #rb h3 { font-size: 14px; margin: 0 0 6px; }
+  #rb .sub { font-size: 13px; color: var(--c-muted); max-width: 90ch; margin: 0 0 14px; line-height: 1.5; }
+  #rb .hint { font-size: 12.5px; color: var(--c-muted); line-height: 1.45; margin: 6px 0 0; }
+  #rb .card { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; min-width: 0; }
+  #rb .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  #rb .btn { min-height: 44px; border-radius: 10px; padding: 8px 14px; font-size: 14px; font-weight: 700; cursor: pointer; border: 1px solid var(--c-border-strong, var(--c-border)); background: transparent; color: var(--c-text); font-family: inherit; }
+  #rb .btn.primary { background: var(--c-blue); border-color: var(--c-blue); color: var(--c-on-blue, var(--c-on-fill)); }
+  #rb .btn.danger { border-color: var(--c-danger); color: var(--c-danger); }
+  #rb .btn.small { min-height: 36px; padding: 4px 10px; font-size: 13px; }
+  #rb .btn:disabled { opacity: .5; cursor: default; }
+  #rb .tabs .btn[aria-selected=true] { background: var(--c-text); color: var(--c-bg); border-color: var(--c-text); }
+  #rb label.l { display: block; font-size: 12.5px; font-weight: 700; margin-bottom: 4px; color: var(--c-muted); }
+  #rb input[type=text], #rb input[type=number], #rb input[type=datetime-local], #rb select, #rb textarea { min-height: 44px; font-size: 15px; padding: 6px 8px; border-radius: 8px;
+    border: 1px solid var(--c-border-strong, var(--c-border)); background: var(--c-bg); color: var(--c-text); font-family: inherit; box-sizing: border-box; max-width: 100%; width: 100%; }
+  #rb textarea { min-height: 110px; resize: vertical; }
+  #rb .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; align-items: end; }
+  #rb .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  #rb .msg { font-size: 13.5px; font-weight: 700; min-height: 1.3em; margin-top: 8px; }
+  #rb .msg.bad { color: var(--c-danger); } #rb .msg.ok { color: var(--c-ok); }
+  #rb .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--c-border); font-size: 12px; color: var(--c-muted); white-space: nowrap; }
+  #rb .pill.ok { border-color: var(--c-ok); color: var(--c-ok); } #rb .pill.warn { border-color: var(--c-warn); color: var(--c-warn); } #rb .pill.bad { border-color: var(--c-danger); color: var(--c-danger); }
+
+  .rb-boards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 14px; }
+  .rb-board { border: 1px solid var(--c-border); border-radius: 12px; padding: 14px; background: var(--c-surface); min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .rb-board.off { opacity: .65; }
+  .rb-board h3 { font-size: 16px !important; margin: 0 !important; overflow-wrap: anywhere; }
+  .rb-board .meta { font-size: 13px; color: var(--c-muted); line-height: 1.5; }
+
+  /* the layout editor: 12 columns × 8 rows, the shape of the screen */
+  .rb-edit { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 14px; }
+  @media (max-width: 900px) { .rb-edit { grid-template-columns: minmax(0, 1fr); } }
+  .rb-grid { position: relative; width: 100%; aspect-ratio: 16 / 8.4; border: 1px solid var(--c-border-strong, var(--c-border)); border-radius: 10px; background-color: var(--c-bg);
+    background-image: linear-gradient(to right, var(--c-border) 1px, transparent 1px), linear-gradient(to bottom, var(--c-border) 1px, transparent 1px);
+    background-size: calc(100% / 12) calc(100% / 8); touch-action: none; overflow: hidden; }
+  .rb-w { position: absolute; box-sizing: border-box; padding: 3px; touch-action: none; }
+  .rb-w > div { width: 100%; height: 100%; border-radius: 8px; border: 2px solid var(--c-blue); background: color-mix(in srgb, var(--c-blue) 16%, var(--c-surface-solid, var(--c-surface)));
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-align: center; font-size: 13px; font-weight: 700; cursor: grab; overflow: hidden; padding: 2px 4px; }
+  .rb-w.office > div { border-color: var(--c-orange); background: color-mix(in srgb, var(--c-orange) 16%, var(--c-surface-solid, var(--c-surface))); }
+  .rb-w.bad > div { border-color: var(--c-danger); background: color-mix(in srgb, var(--c-danger) 22%, var(--c-surface-solid, var(--c-surface))); }
+  .rb-w:focus-visible > div { outline: 3px solid var(--c-focus, var(--c-blue)); outline-offset: 1px; }
+  .rb-w .ic { font-size: 20px; line-height: 1; }
+  .rb-w .x { position: absolute; top: 5px; right: 5px; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--c-border-strong, var(--c-border)); background: var(--c-surface-solid, var(--c-surface)); color: var(--c-text); cursor: pointer; font-size: 14px; line-height: 1; padding: 0; }
+  .rb-w .rs { position: absolute; right: 3px; bottom: 3px; width: 22px; height: 22px; cursor: nwse-resize; border-right: 4px solid var(--c-text); border-bottom: 4px solid var(--c-text); border-radius: 0 0 8px 0; opacity: .7; }
+  .rb-pal { display: flex; flex-direction: column; gap: 6px; }
+  .rb-pal button { display: flex; gap: 8px; align-items: center; text-align: left; min-height: 40px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--c-border); background: var(--c-surface-2); color: var(--c-text); font: inherit; font-size: 13.5px; cursor: pointer; }
+  .rb-pal button small { display: block; color: var(--c-muted); font-size: 11.5px; font-weight: 400; line-height: 1.3; }
+  .rb-pages { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+  /* the preview: the real drawing routine, shrunk */
+  .rb-prev { position: relative; width: 100%; aspect-ratio: 16 / 8.4; border: 1px solid var(--c-border-strong, var(--c-border)); border-radius: 10px; overflow: hidden; }
+  .rb-prev > div { position: absolute; inset: 0; pointer-events: none; }
+
+  .rb-notice { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--c-border); }
+  .rb-notice:first-child { border-top: 0; }
+  .rb-notice b { overflow-wrap: anywhere; }
+  .rb-notice p { margin: 4px 0; font-size: 13.5px; color: var(--c-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .rb-code { font-size: 44px; font-weight: 800; letter-spacing: .12em; font-variant-numeric: tabular-nums; text-align: center; padding: 14px; border: 2px dashed var(--c-border-strong, var(--c-border)); border-radius: 12px; margin: 10px 0; }
+  dialog.rb-dlg { border: 1px solid var(--c-border-strong, var(--c-border)); border-radius: 14px; background: var(--c-surface-solid, var(--c-surface)); color: var(--c-text); padding: 18px; width: min(94vw, 560px); }
+  dialog.rb-dlg::backdrop { background: var(--c-scrim, color-mix(in srgb, var(--c-bg) 70%, transparent)); }
+  .rb-kids { max-height: 220px; overflow: auto; border: 1px solid var(--c-border); border-radius: 8px; padding: 6px 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 2px 12px; }
+  .rb-kids label { display: flex; gap: 6px; align-items: center; min-height: 32px; font-size: 13.5px; }
+</style>
+</head>
+<body>
+<div id="rb">
+  <h1>Room boards</h1>
+  <p class="sub">The wall screens in the Baby Room, Pre-school and the Office. Each board is a page of widgets you choose and arrange. A screen shows first names and a surname initial at most, never a photo, an allergy or a medicine.</p>
+
+  <div class="tabs" role="tablist">
+    <button class="btn" role="tab" data-tab="boards" aria-selected="true">Boards</button>
+    <button class="btn" role="tab" data-tab="notices" aria-selected="false">Notices</button>
+    <button class="btn" role="tab" data-tab="options" aria-selected="false">Options</button>
+  </div>
+  <div id="rb-top-msg" class="msg" aria-live="polite"></div>
+
+  <!-- ───────── Boards ───────── -->
+  <section id="tab-boards">
+    <div id="rb-list" class="rb-boards"></div>
+
+    <div class="card" style="margin-top:14px">
+      <h2>Add a board</h2>
+      <form id="rb-add" class="form">
+        <div><label class="l" for="rb-a-name">Name</label><input type="text" id="rb-a-name" maxlength="60" placeholder="Baby Room board"></div>
+        <div><label class="l" for="rb-a-kind">Type</label><select id="rb-a-kind"><option value="room">Room (children's room)</option><option value="office">Office</option></select></div>
+        <div id="rb-a-room-wrap"><label class="l" for="rb-a-room">Room</label><select id="rb-a-room"></select></div>
+        <div><label class="l" for="rb-a-priv">What it may show</label><select id="rb-a-priv"></select></div>
+        <div><button class="btn primary" type="submit">Add board</button></div>
+      </form>
+      <p class="hint">A new board works straight away with a ready-made layout for its type. Office boards can also show the gate times, viewings, staff off and tasks due.</p>
+      <div id="rb-add-msg" class="msg" aria-live="polite"></div>
+    </div>
+
+    <!-- the layout editor for one board -->
+    <div class="card" id="rb-editor" hidden>
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <h2 id="rb-e-title" style="margin:0"></h2>
+        <div class="row">
+          <button class="btn small" type="button" id="rb-e-reset">Back to the ready-made layout</button>
+          <button class="btn small" type="button" id="rb-e-close">Close</button>
+        </div>
+      </div>
+      <div class="form" style="margin-bottom:12px">
+        <div><label class="l" for="rb-e-name">Name</label><input type="text" id="rb-e-name" maxlength="60"></div>
+        <div id="rb-e-room-wrap"><label class="l" for="rb-e-room">Room</label><select id="rb-e-room"></select></div>
+        <div><label class="l" for="rb-e-priv">What it may show</label><select id="rb-e-priv"></select></div>
+        <div><label class="l" for="rb-e-theme">Light or dark</label><select id="rb-e-theme"><option value="auto">Light by day, dark at night</option><option value="light">Always light</option><option value="dark">Always dark</option></select></div>
+        <div><label class="l" for="rb-e-rot">Seconds on each page</label><input type="number" id="rb-e-rot" min="10" max="600" step="5"></div>
+      </div>
+      <div class="rb-pages" id="rb-e-pages"></div>
+      <div class="rb-edit">
+        <div>
+          <div class="rb-grid" id="rb-grid" aria-label="Layout grid, 12 columns by 8 rows"></div>
+          <p class="hint">Drag a widget to move it. Drag its bottom-right corner to make it bigger or smaller. With the keyboard: arrow keys move it, Shift and arrow keys resize it, Delete takes it off.</p>
+        </div>
+        <div>
+          <h3>Add a widget</h3>
+          <div class="rb-pal" id="rb-pal"></div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn primary" type="button" id="rb-e-save">Save</button>
+        <button class="btn" type="button" id="rb-e-preview">Preview with today's data</button>
+        <div style="flex:1 1 220px;max-width:440px;min-width:0"><label class="l" for="rb-e-pas">Preview as</label><select id="rb-e-pas"></select></div>
+      </div>
+      <div id="rb-e-msg" class="msg" aria-live="polite"></div>
+      <div id="rb-prev-wrap" hidden style="margin-top:12px">
+        <h3>Preview: <span id="rb-prev-page"></span></h3>
+        <div class="rb-prev"><div id="rb-prev"></div></div>
+        <p class="hint">This is what the wall would show right now for this layout, drawn by the same code as the screen. Save to send the layout to the wall; it changes within 30 seconds.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ───────── Notices ───────── -->
+  <section id="tab-notices" hidden>
+    <div class="card">
+      <h2 id="rb-n-h">Post a notice</h2>
+      <form id="rb-n-form">
+        <div class="form">
+          <div style="grid-column:1/-1"><label class="l" for="rb-n-title">Title</label><input type="text" id="rb-n-title" maxlength="90"></div>
+          <div style="grid-column:1/-1"><label class="l" for="rb-n-body">What it says (a few lines; people read it standing up)</label><textarea id="rb-n-body" maxlength="1500"></textarea></div>
+          <div><label class="l" for="rb-n-exp">Take it down on (leave empty to keep it up)</label><input type="datetime-local" id="rb-n-exp"></div>
+          <div><label class="l" for="rb-n-img">Picture (optional)</label><input type="file" id="rb-n-img" accept="image/jpeg,image/png,image/webp" style="min-height:44px"></div>
+          <div><label class="row" style="gap:8px;min-height:44px"><input type="checkbox" id="rb-n-pin" style="width:22px;height:22px"> Pin it to the top</label></div>
+        </div>
+        <div style="margin-top:10px"><span class="l" style="display:block;font-size:12.5px;font-weight:700;color:var(--c-muted);margin-bottom:4px">Which boards</span><div class="row" id="rb-n-boards"></div></div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn primary" type="submit" id="rb-n-save">Post it</button>
+          <button class="btn" type="button" id="rb-n-cancel" hidden>Cancel the change</button>
+          <button class="btn small" type="button" id="rb-n-noimg" hidden>Take the picture off</button>
+        </div>
+        <p class="hint">A notice is on a wall that parents and visitors can read. Do not name a child, a family or a member of staff's private business in one.</p>
+        <div id="rb-n-msg" class="msg" aria-live="polite"></div>
+      </form>
+    </div>
+    <div class="card"><h2>Notices</h2><div id="rb-n-list"></div></div>
+  </section>
+
+  <!-- ───────── Options ───────── -->
+  <section id="tab-options" hidden>
+    <div class="card">
+      <h2>Options for every board</h2>
+      <form id="rb-o-form">
+        <div class="form">
+          <div><label class="l" for="rb-o-sleep">A sleep check is due every (minutes)</label><input type="number" id="rb-o-sleep" min="5" max="30"></div>
+          <div><label class="l" for="rb-o-late">Say on Nest's sleep chart when a check is overdue</label><select id="rb-o-late"><option value="off">Off</option><option value="on">On</option></select></div>
+          <div><label class="l" for="rb-o-nappy">A nappy is due every (hours)</label><input type="number" id="rb-o-nappy" min="1" max="6"></div>
+          <div><label class="l" for="rb-o-weather">Weather</label><select id="rb-o-weather"><option value="on">On</option><option value="off">Off</option></select></div>
+          <div><label class="l" for="rb-o-bday">Children's birthdays</label><select id="rb-o-bday"><option value="on">On (first names)</option><option value="off">Off</option></select></div>
+        </div>
+        <p class="hint">Weather comes from Open-Meteo, a free service with no account. The only thing Wren sends it is the nursery's map position; nothing about any person. Staff birthdays show only for staff who have chosen "show my birthday on the calendar".</p>
+        <h3 style="margin-top:14px">Leave these children's birthdays off the boards</h3>
+        <div class="rb-kids" id="rb-o-kids"><span class="hint">Loading…</span></div>
+        <div class="row" style="margin-top:12px"><button class="btn primary" type="submit">Save options</button></div>
+        <div id="rb-o-msg" class="msg" aria-live="polite"></div>
+      </form>
+    </div>
+  </section>
+</div>
+
+<dialog class="rb-dlg" id="rb-code-dlg">
+  <h2 style="margin:0 0 6px">Sign a screen in</h2>
+  <p style="margin:0;font-size:14px;line-height:1.5">On the screen, open the board address and type these eight numbers. They work once, for <span id="rb-code-mins">15</span> minutes.</p>
+  <div class="rb-code" id="rb-code"></div>
+  <p class="hint" style="margin:0 0 4px">Board address on the nursery network: <b id="rb-code-url"></b></p>
+  <p class="hint" id="rb-code-warn" style="margin:0 0 12px" hidden>The screen that shows this board now will be signed out when the code is used.</p>
+  <button class="btn primary" type="button" id="rb-code-done" style="min-height:44px;border-radius:10px;padding:8px 14px;font-weight:700;border:0;background:var(--c-blue);color:var(--c-on-blue, var(--c-on-fill));cursor:pointer">Done</button>
+</dialog>
+
+<script>
+(function () {
+  'use strict';
+  var API = '/api/room-boards';
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var PRIV = { names: 'First name and surname initial', counts: 'Numbers only, no names', detail: 'Names, also beside allergy swaps and medicine (staff-only room)' };
+  var S = { boards: [], rooms: [], widgets: {}, options: {}, cols: 12, rows: 8, max_pages: 4 };
+  var E = null;           // the board being edited: { id, kind, layout (working copy), page, dirty }
+  var editingNotice = null, noticeImage; // undefined = leave as is, null = remove, string = new data URL
+
+  function msg(id, text, cls) { var e = $(id); e.textContent = text || ''; e.className = 'msg' + (cls ? ' ' + cls : ''); }
+  function errText(e, fallback) { return (e && (e.message || e.error)) || fallback || 'That did not work.'; }
+  function ago(ts) {
+    if (!ts) return 'never';
+    var m = Math.round((Date.now() - new Date(ts)) / 60000);
+    if (m < 2) return 'just now'; if (m < 60) return m + ' minutes ago'; if (m < 48 * 60) return Math.round(m / 60) + ' hours ago';
+    return new Date(ts).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  }
+  function options(sel, list, val) { sel.innerHTML = list.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(val) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join(''); }
+  var privList = function () { return Object.keys(PRIV).map(function (k) { return [k, PRIV[k]]; }); };
+
+  // ── Tabs ─────────────────────────────────────────────────────────────────
+  document.querySelector('#rb .tabs').addEventListener('click', function (ev) {
+    var b = ev.target.closest('[data-tab]'); if (!b) return;
+    document.querySelectorAll('#rb .tabs [data-tab]').forEach(function (x) { x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
+    ['boards', 'notices', 'options'].forEach(function (t) { $('tab-' + t).hidden = t !== b.getAttribute('data-tab'); });
+    if (b.getAttribute('data-tab') === 'notices') loadNotices();
+    if (b.getAttribute('data-tab') === 'options') loadKids();
+  });
+
+  // ── Boards ───────────────────────────────────────────────────────────────
+  function load() {
+    return Wren.api(API).then(function (d) {
+      S = d;
+      options($('rb-a-room'), d.rooms.map(function (r) { return [r.id, r.name]; }));
+      options($('rb-a-priv'), privList(), 'names');
+      drawBoards(); drawNoticeBoards(); drawOptions();
+      msg('rb-top-msg', '');
+    }).catch(function (e) { msg('rb-top-msg', errText(e, 'Room boards could not be loaded.'), 'bad'); });
+  }
+  function drawBoards() {
+    if (!S.boards.length) { $('rb-list').innerHTML = '<div class="card" style="margin:0">No boards yet. Add one below.</div>'; return; }
+    $('rb-list').innerHTML = S.boards.map(function (b) {
+      var st = !b.is_active ? '<span class="pill">Switched off</span>'
+        : (b.signed_in ? '<span class="pill ok">Screen signed in</span>' : '<span class="pill warn">No screen signed in</span>');
+      return '<div class="rb-board' + (b.is_active ? '' : ' off') + '" data-id="' + b.id + '">' +
+        '<div class="row" style="justify-content:space-between"><h3>' + esc(b.name) + '</h3>' + st + '</div>' +
+        '<div class="meta">' + (b.kind === 'office' ? 'Office board' : 'Room board · ' + esc(b.room || '')) + '<br>Shows: ' + esc(PRIV[b.privacy]) +
+          '<br>' + b.layout.pages.length + (b.layout.pages.length === 1 ? ' page' : ' pages') + (b.custom_layout ? '' : ' (ready-made layout)') +
+          (b.signed_in ? '<br>Last heard from: ' + esc(ago(b.last_seen)) : '') + (b.code_waiting ? '<br>A sign-in code is waiting to be typed' : '') +
+          '<br>Fob reader on the screen: ' + (b.reader_on ? 'on' : 'off') + '</div>' +
+        '<div class="row">' +
+          '<button class="btn small primary" data-act="edit">Layout and settings</button>' +
+          (b.is_active ? '<button class="btn small" data-act="code">Sign a screen in</button>' : '') +
+          (b.signed_in ? '<button class="btn small" data-act="out">Sign the screen out</button>' : '') +
+          '<button class="btn small" data-act="reader">' + (b.reader_on ? 'Fob reader off' : 'Fob reader on') + '</button>' +
+          '<button class="btn small' + (b.is_active ? ' danger' : '') + '" data-act="toggle">' + (b.is_active ? 'Switch off' : 'Switch on') + '</button>' +
+        '</div></div>';
+    }).join('');
+  }
+  function board(id) { return S.boards.filter(function (b) { return b.id === id; })[0]; }
+  function replaceBoard(b) { S.boards = S.boards.map(function (x) { return x.id === b.id ? b : x; }); drawBoards(); drawNoticeBoards(); }
+
+  $('rb-list').addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-act]'); if (!btn) return;
+    var id = Number(btn.closest('[data-id]').getAttribute('data-id')), b = board(id), act = btn.getAttribute('data-act');
+    if (act === 'edit') return openEditor(b);
+    if (act === 'code') {
+      return Wren.api(API + '/' + id + '/enrol-code', { method: 'POST', body: {} }).then(function (r) {
+        $('rb-code').textContent = r.code.slice(0, 4) + ' ' + r.code.slice(4);
+        $('rb-code-mins').textContent = r.minutes;
+        $('rb-code-url').textContent = 'http://192.0.2.50:8092/board';
+        $('rb-code-warn').hidden = !r.replaces_current_screen;
+        $('rb-code-dlg').showModal();
+        load();
+      }).catch(function (e) { msg('rb-top-msg', errText(e), 'bad'); });
+    }
+    if (act === 'out') {
+      if (!confirm('Sign the screen out of "' + b.name + '"? It goes back to the "type the code" page until someone signs it in again.')) return;
+      return Wren.api(API + '/' + id + '/sign-out', { method: 'POST', body: {} }).then(function (r) { replaceBoard(r.board); msg('rb-top-msg', 'Signed out.', 'ok'); }).catch(function (e) { msg('rb-top-msg', errText(e), 'bad'); });
+    }
+    if (act === 'reader') {
+      return Wren.api(API + '/' + id + '/reader', { method: 'POST', body: { on: !b.reader_on } }).then(function (r) {
+        replaceBoard(r.board);
+        msg('rb-top-msg', r.board.reader_on ? (b.kind === 'office' ? 'Fob reader on: a tap at this screen clocks in or out.' : 'Fob reader on: a tap at this screen puts the person in or out of ' + (b.room || 'the room') + '.') : 'Fob reader off.', 'ok');
+      }).catch(function (e) { msg('rb-top-msg', errText(e), 'bad'); });
+    }
+    if (act === 'toggle') {
+      if (b.is_active && !confirm('Switch "' + b.name + '" off? Its screen stops showing anything from Wren.')) return;
+      return Wren.api(API + '/' + id, { method: 'PATCH', body: { is_active: !b.is_active } }).then(function (r) { replaceBoard(r.board); }).catch(function (e) { msg('rb-top-msg', errText(e), 'bad'); });
+    }
+  });
+  $('rb-code-done').addEventListener('click', function () { $('rb-code-dlg').close(); $('rb-code').textContent = ''; });
+  $('rb-a-kind').addEventListener('change', function () { $('rb-a-room-wrap').hidden = this.value === 'office'; });
+  $('rb-add').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var kind = $('rb-a-kind').value;
+    Wren.api(API, { method: 'POST', body: { name: $('rb-a-name').value, kind: kind, room_id: kind === 'room' ? Number($('rb-a-room').value) : null, privacy: $('rb-a-priv').value } })
+      .then(function (r) { $('rb-a-name').value = ''; msg('rb-add-msg', 'Added. Press "Sign a screen in" on its card when the screen is on the wall.', 'ok'); S.boards.push(r.board); drawBoards(); drawNoticeBoards(); })
+      .catch(function (e) { msg('rb-add-msg', errText(e), 'bad'); });
+  });
+
+  // ── The layout editor ────────────────────────────────────────────────────
+  function openEditor(b) {
+    E = { id: b.id, kind: b.kind, layout: JSON.parse(JSON.stringify(b.layout)), page: 0 };
+    $('rb-editor').hidden = false;
+    $('rb-e-title').textContent = 'Layout and settings: ' + b.name;
+    $('rb-e-name').value = b.name;
+    options($('rb-e-room'), (b.kind === 'office' ? [['', 'None']] : []).concat(S.rooms.map(function (r) { return [r.id, r.name]; })), b.room_id == null ? '' : b.room_id);
+    $('rb-e-room-wrap').hidden = b.kind === 'office';
+    options($('rb-e-priv'), privList(), b.privacy);
+    options($('rb-e-pas'), privList(), b.privacy);
+    $('rb-e-theme').value = b.theme; $('rb-e-rot').value = b.rotate_seconds;
+    $('rb-prev-wrap').hidden = true; msg('rb-e-msg', '');
+    $('rb-pal').innerHTML = Object.keys(S.widgets).filter(function (k) { return b.kind === 'office' || !S.widgets[k].office; }).map(function (k) {
+      var w = S.widgets[k];
+      return '<button type="button" data-add="' + k + '"><span aria-hidden="true">' + esc(w.icon) + '</span><span><b>' + esc(w.label) + (w.office ? ' (office)' : '') + '</b><small>' + esc(w.blurb) + '</small></span></button>';
+    }).join('');
+    drawEditor();
+    $('rb-editor').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+  function pg() { return E.layout.pages[E.page]; }
+  function drawEditor() {
+    var P = E.layout.pages;
+    $('rb-e-pages').innerHTML = P.map(function (p, i) {
+      return '<button class="btn small" type="button" data-pg="' + i + '" aria-pressed="' + (i === E.page) + '"' + (i === E.page ? ' style="background:var(--c-text);color:var(--c-bg)"' : '') + '>' + esc(p.name || ('Page ' + (i + 1))) + '</button>';
+    }).join('') + (P.length < S.max_pages ? '<button class="btn small" type="button" data-pgadd="1">+ Page</button>' : '') +
+      '<button class="btn small" type="button" data-pgname="1">Rename this page</button>' + (P.length > 1 ? '<button class="btn small danger" type="button" data-pgdel="1">Remove this page</button>' : '');
+    $('rb-grid').innerHTML = pg().widgets.map(function (w, i) {
+      var def = S.widgets[w.type] || { label: w.type, icon: '' };
+      return '<div class="rb-w' + (def.office ? ' office' : '') + '" tabindex="0" data-i="' + i + '" aria-label="' + esc(def.label) + ', column ' + (w.x + 1) + ', row ' + (w.y + 1) + ', ' + w.w + ' wide, ' + w.h + ' tall" style="' + box(w) + '">' +
+        '<div><span class="ic" aria-hidden="true">' + esc(def.icon) + '</span><span>' + esc(def.label) + '</span></div>' +
+        '<button type="button" class="x" data-del="' + i + '" aria-label="Take ' + esc(def.label) + ' off">✕</button><span class="rs" data-rs="' + i + '" aria-hidden="true"></span></div>';
+    }).join('');
+  }
+  function box(w) { return 'left:' + (w.x / S.cols * 100) + '%;top:' + (w.y / S.rows * 100) + '%;width:' + (w.w / S.cols * 100) + '%;height:' + (w.h / S.rows * 100) + '%'; }
+  function fits(w, skip) {
+    if (w.x < 0 || w.y < 0 || w.w < 1 || w.h < 1 || w.x + w.w > S.cols || w.y + w.h > S.rows) return false;
+    return !pg().widgets.some(function (o, i) { return i !== skip && w.x < o.x + o.w && o.x < w.x + w.w && w.y < o.y + o.h && o.y < w.y + w.h; });
+  }
+  function firstFree(w0, h0) {
+    var sizes = [[w0, h0], [Math.min(w0, 3), Math.min(h0, 2)], [2, 2], [2, 1], [1, 1]];
+    for (var s = 0; s < sizes.length; s++) for (var y = 0; y <= S.rows - sizes[s][1]; y++) for (var x = 0; x <= S.cols - sizes[s][0]; x++) {
+      var c = { x: x, y: y, w: sizes[s][0], h: sizes[s][1] };
+      if (fits(c, -1)) return c;
+    }
+    return null;
+  }
+  $('rb-pal').addEventListener('click', function (ev) {
+    var b = ev.target.closest('[data-add]'); if (!b || !E) return;
+    var def = S.widgets[b.getAttribute('data-add')], spot = firstFree(def.w, def.h);
+    if (!spot) return msg('rb-e-msg', 'There is no room left on this page. Make something smaller, take something off, or add a page.', 'bad');
+    pg().widgets.push({ type: b.getAttribute('data-add'), x: spot.x, y: spot.y, w: spot.w, h: spot.h });
+    msg('rb-e-msg', ''); drawEditor(); refreshPreview();
+  });
+  $('rb-e-pages').addEventListener('click', function (ev) {
+    var t = ev.target.closest('button'); if (!t) return;
+    if (t.hasAttribute('data-pg')) E.page = Number(t.getAttribute('data-pg'));
+    else if (t.hasAttribute('data-pgadd')) { E.layout.pages.push({ name: 'Page ' + (E.layout.pages.length + 1), widgets: [] }); E.page = E.layout.pages.length - 1; }
+    else if (t.hasAttribute('data-pgname')) { var n = prompt('Name for this page', pg().name || ''); if (n != null && n.trim()) pg().name = n.trim().slice(0, 30); }
+    else if (t.hasAttribute('data-pgdel')) { if (!confirm('Remove this page and the widgets on it?')) return; E.layout.pages.splice(E.page, 1); E.page = 0; }
+    drawEditor(); refreshPreview();
+  });
+
+  // dragging and resizing with a finger, a mouse or a pen
+  var drag = null;
+  $('rb-grid').addEventListener('pointerdown', function (ev) {
+    if (ev.target.closest('[data-del]')) return;
+    var el = ev.target.closest('.rb-w'); if (!el) return;
+    var i = Number(el.getAttribute('data-i')), w = pg().widgets[i], r = $('rb-grid').getBoundingClientRect();
+    drag = { i: i, el: el, resize: !!ev.target.closest('[data-rs]'), sx: ev.clientX, sy: ev.clientY, cw: r.width / S.cols, ch: r.height / S.rows, from: { x: w.x, y: w.y, w: w.w, h: w.h }, to: null };
+    el.setPointerCapture(ev.pointerId); ev.preventDefault();
+  });
+  $('rb-grid').addEventListener('pointermove', function (ev) {
+    if (!drag) return;
+    var dx = Math.round((ev.clientX - drag.sx) / drag.cw), dy = Math.round((ev.clientY - drag.sy) / drag.ch), f = drag.from, t;
+    if (drag.resize) t = { x: f.x, y: f.y, w: Math.max(1, Math.min(S.cols - f.x, f.w + dx)), h: Math.max(1, Math.min(S.rows - f.y, f.h + dy)) };
+    else t = { x: Math.max(0, Math.min(S.cols - f.w, f.x + dx)), y: Math.max(0, Math.min(S.rows - f.h, f.y + dy)), w: f.w, h: f.h };
+    drag.to = t; drag.ok = fits(t, drag.i);
+    drag.el.style.cssText = box(t); drag.el.classList.toggle('bad', !drag.ok);
+  });
+  function endDrag() {
+    if (!drag) return;
+    if (drag.to && drag.ok) { var w = pg().widgets[drag.i]; w.x = drag.to.x; w.y = drag.to.y; w.w = drag.to.w; w.h = drag.to.h; }
+    else if (drag.to) msg('rb-e-msg', 'That would sit on top of another widget, so it went back.', 'bad');
+    var moved = drag.to && drag.ok; drag = null; drawEditor(); if (moved) { msg('rb-e-msg', ''); refreshPreview(); }
+  }
+  $('rb-grid').addEventListener('pointerup', endDrag);
+  $('rb-grid').addEventListener('pointercancel', endDrag);
+  $('rb-grid').addEventListener('click', function (ev) {
+    var d = ev.target.closest('[data-del]'); if (!d) return;
+    pg().widgets.splice(Number(d.getAttribute('data-del')), 1); drawEditor(); refreshPreview();
+  });
+  $('rb-grid').addEventListener('keydown', function (ev) {
+    var el = ev.target.closest('.rb-w'); if (!el) return;
+    var i = Number(el.getAttribute('data-i')), w = pg().widgets[i], t = { x: w.x, y: w.y, w: w.w, h: w.h };
+    var k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+    if (ev.key === 'Delete' || ev.key === 'Backspace') { pg().widgets.splice(i, 1); drawEditor(); refreshPreview(); ev.preventDefault(); return; }
+    if (!k) return;
+    ev.preventDefault();
+    if (ev.shiftKey) { t.w += k[0]; t.h += k[1]; } else { t.x += k[0]; t.y += k[1]; }
+    if (!fits(t, i)) return;
+    w.x = t.x; w.y = t.y; w.w = t.w; w.h = t.h; drawEditor(); refreshPreview();
+    var again = document.querySelector('#rb-grid .rb-w[data-i="' + i + '"]'); if (again) again.focus();
+  });
+
+  function cleanForSave() { return { v: 1, pages: E.layout.pages.map(function (p) { return { name: p.name, widgets: p.widgets.map(function (w) { return { type: w.type, x: w.x, y: w.y, w: w.w, h: w.h }; }) }; }) }; }
+  $('rb-e-save').addEventListener('click', function () {
+    var id = E.id, room = $('rb-e-room').value;
+    msg('rb-e-msg', 'Saving…');
+    Wren.api(API + '/' + id, { method: 'PATCH', body: { name: $('rb-e-name').value, room_id: room === '' ? null : Number(room), privacy: $('rb-e-priv').value, theme: $('rb-e-theme').value, rotate_seconds: Number($('rb-e-rot').value) } })
+      .then(function () { return Wren.api(API + '/' + id + '/layout', { method: 'PUT', body: { layout: cleanForSave() } }); })
+      .then(function (r) { replaceBoard(r.board); $('rb-e-title').textContent = 'Layout and settings: ' + r.board.name; msg('rb-e-msg', 'Saved. The wall picks it up within 30 seconds.', 'ok'); })
+      .catch(function (e) { msg('rb-e-msg', errText(e, 'That did not save.'), 'bad'); });
+  });
+  $('rb-e-reset').addEventListener('click', function () {
+    if (!confirm('Put this board back to the ready-made layout? Your own layout for it is thrown away.')) return;
+    Wren.api(API + '/' + E.id + '/layout/reset', { method: 'POST', body: {} }).then(function (r) { replaceBoard(r.board); openEditor(r.board); msg('rb-e-msg', 'Back to the ready-made layout.', 'ok'); })
+      .catch(function (e) { msg('rb-e-msg', errText(e), 'bad'); });
+  });
+  $('rb-e-close').addEventListener('click', function () { $('rb-editor').hidden = true; E = null; });
+
+  // the preview: the wall's own drawing routine, with today's data for this board
+  var prevData = null;
+  function sizePreview() { var el = $('rb-prev'); if (el) el.style.setProperty('--wb-u', (el.getBoundingClientRect().height / 100) + 'px'); }
+  function drawPreview() {
+    if (!prevData || !E) return;
+    var b = Object.assign({}, prevData.board);
+    WrenBoard.render($('rb-prev'), { board: b, layout: cleanForSave(), catalogue: S.widgets, data: prevData, page: E.page, imageUrl: null });
+    $('rb-prev-page').textContent = pg().name || ('Page ' + (E.page + 1));
+    sizePreview();
+  }
+  function refreshPreview(force) {
+    if (!E || ($('rb-prev-wrap').hidden && !force)) return;
+    $('rb-prev-wrap').hidden = false;
+    if (!pg().widgets.length) { prevData = prevData || { widgets: {} }; return drawPreview(); }
+    Wren.api(API + '/' + E.id + '/preview', { method: 'POST', body: { layout: cleanForSave(), privacy: $('rb-e-pas').value } })
+      .then(function (d) { prevData = d; drawPreview(); })
+      .catch(function (e) { msg('rb-e-msg', errText(e, 'The preview could not be loaded.'), 'bad'); });
+  }
+  $('rb-e-preview').addEventListener('click', function () { refreshPreview(true); });
+  $('rb-e-pas').addEventListener('change', function () { refreshPreview(true); });
+  window.addEventListener('resize', sizePreview);
+
+  // ── Notices ──────────────────────────────────────────────────────────────
+  var notices = [];
+  function drawNoticeBoards() {
+    var cur = editingNotice ? (notices.filter(function (n) { return n.id === editingNotice; })[0] || {}).board_ids : null;
+    $('rb-n-boards').innerHTML = '<label class="row" style="gap:6px;min-height:40px"><input type="checkbox" id="rb-n-all" style="width:20px;height:20px"' + (cur ? '' : ' checked') + '> Every board</label>' +
+      S.boards.filter(function (b) { return b.is_active; }).map(function (b) {
+        return '<label class="row" style="gap:6px;min-height:40px"><input type="checkbox" data-nb="' + b.id + '" style="width:20px;height:20px"' + (cur && cur.indexOf(b.id) !== -1 ? ' checked' : '') + '> ' + esc(b.name) + '</label>';
+      }).join('');
+  }
+  $('rb-n-boards').addEventListener('change', function (ev) {
+    if (ev.target.id === 'rb-n-all' && ev.target.checked) document.querySelectorAll('#rb-n-boards [data-nb]').forEach(function (c) { c.checked = false; });
+    else if (ev.target.hasAttribute('data-nb') && ev.target.checked) $('rb-n-all').checked = false;
+  });
+  function loadNotices() {
+    return Wren.api(API + '/notices').then(function (d) { notices = d.notices; drawNotices(); }).catch(function (e) { msg('rb-n-msg', errText(e), 'bad'); });
+  }
+  function drawNotices() {
+    if (!notices.length) { $('rb-n-list').innerHTML = '<p class="hint">No notices yet.</p>'; return; }
+    $('rb-n-list').innerHTML = notices.map(function (n) {
+      var where = n.board_ids ? n.board_ids.map(function (id) { var b = board(id); return b ? b.name : ''; }).filter(Boolean).join(', ') : 'Every board';
+      var st = n.archived_at ? '<span class="pill">Taken down</span>' : (n.live ? '<span class="pill ok">On the boards</span>' : '<span class="pill warn">Not showing (ended)</span>');
+      return '<div class="rb-notice"><div style="min-width:0"><b>' + (n.pinned ? '📌 ' : '') + esc(n.title) + '</b> ' + st + '<p>' + esc(n.body) + '</p>' +
+        '<span class="hint">' + esc(where) + (n.has_image ? ' · has a picture' : '') + (n.expires_at ? ' · until ' + esc(new Date(n.expires_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) : '') + (n.by ? ' · by ' + esc(n.by) : '') + '</span></div>' +
+        (n.archived_at ? '' : '<div class="row" style="flex-wrap:nowrap"><button class="btn small" data-nedit="' + n.id + '">Change</button><button class="btn small danger" data-ndown="' + n.id + '">Take down</button></div>') + '</div>';
+    }).join('');
+  }
+  $('rb-n-list').addEventListener('click', function (ev) {
+    var e = ev.target.closest('[data-nedit]'), d = ev.target.closest('[data-ndown]');
+    if (d) {
+      if (!confirm('Take this notice down from the boards?')) return;
+      return Wren.api(API + '/notices/' + d.getAttribute('data-ndown') + '/archive', { method: 'POST', body: {} }).then(loadNotices).catch(function (x) { msg('rb-n-msg', errText(x), 'bad'); });
+    }
+    if (e) {
+      var n = notices.filter(function (x) { return x.id === Number(e.getAttribute('data-nedit')); })[0]; if (!n) return;
+      editingNotice = n.id; noticeImage = undefined;
+      $('rb-n-h').textContent = 'Change a notice'; $('rb-n-save').textContent = 'Save the change'; $('rb-n-cancel').hidden = false; $('rb-n-noimg').hidden = !n.has_image;
+      $('rb-n-title').value = n.title; $('rb-n-body').value = n.body; $('rb-n-pin').checked = n.pinned; $('rb-n-img').value = '';
+      $('rb-n-exp').value = n.expires_at ? localInput(new Date(n.expires_at)) : '';
+      drawNoticeBoards(); $('rb-n-h').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+  });
+  function localInput(d) { var p = function (n) { return ('0' + n).slice(-2); }; return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()); }
+  function resetNoticeForm() {
+    editingNotice = null; noticeImage = undefined; $('rb-n-form').reset();
+    $('rb-n-h').textContent = 'Post a notice'; $('rb-n-save').textContent = 'Post it'; $('rb-n-cancel').hidden = true; $('rb-n-noimg').hidden = true; drawNoticeBoards();
+  }
+  $('rb-n-cancel').addEventListener('click', function () { resetNoticeForm(); msg('rb-n-msg', ''); });
+  $('rb-n-noimg').addEventListener('click', function () { noticeImage = null; this.hidden = true; msg('rb-n-msg', 'The picture comes off when you save.', 'ok'); });
+  // A phone photo is far bigger than a wall needs: shrink it in the browser before it is sent.
+  $('rb-n-img').addEventListener('change', function () {
+    var f = this.files && this.files[0]; if (!f) { noticeImage = undefined; return; }
+    var url = URL.createObjectURL(f), img = new Image();
+    img.onload = function () {
+      var max = 1600, k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      noticeImage = c.toDataURL('image/jpeg', 0.82); URL.revokeObjectURL(url);
+      msg('rb-n-msg', 'Picture ready (' + Math.round(noticeImage.length * 0.75 / 1024) + ' KB).', 'ok');
+    };
+    img.onerror = function () { noticeImage = undefined; msg('rb-n-msg', 'That picture could not be read.', 'bad'); };
+    img.src = url;
+  });
+  $('rb-n-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var ids = Array.prototype.map.call(document.querySelectorAll('#rb-n-boards [data-nb]:checked'), function (c) { return Number(c.getAttribute('data-nb')); });
+    var body = { title: $('rb-n-title').value, body: $('rb-n-body').value, pinned: $('rb-n-pin').checked,
+      expires_at: $('rb-n-exp').value ? new Date($('rb-n-exp').value).toISOString() : null, board_ids: $('rb-n-all').checked || !ids.length ? null : ids };
+    if (noticeImage !== undefined) body.image_base64 = noticeImage;
+    var p = editingNotice ? Wren.api(API + '/notices/' + editingNotice, { method: 'PATCH', body: body }) : Wren.api(API + '/notices', { method: 'POST', body: body });
+    p.then(function () { var was = editingNotice; resetNoticeForm(); msg('rb-n-msg', was ? 'Saved.' : 'Posted. It is on the boards within 30 seconds.', 'ok'); return loadNotices(); })
+     .catch(function (e) { msg('rb-n-msg', errText(e, 'That did not save.'), 'bad'); });
+  });
+
+  // ── Options ──────────────────────────────────────────────────────────────
+  var kidsLoaded = false;
+  function drawOptions() {
+    var o = S.options || {};
+    $('rb-o-sleep').value = o.board_sleep_check_minutes || 10; $('rb-o-late').value = o.sleep_overdue_reminder === 'on' ? 'on' : 'off'; $('rb-o-nappy').value = o.board_nappy_hours || 3;
+    $('rb-o-weather').value = o.board_weather === 'off' ? 'off' : 'on'; $('rb-o-bday').value = o.board_birthdays_children === 'off' ? 'off' : 'on';
+  }
+  function loadKids() {
+    if (kidsLoaded) return;
+    var out = String((S.options || {}).board_birthday_optout_child_ids || '').split(',').map(Number).filter(Boolean);
+    Wren.api('/api/children').then(function (d) {
+      var list = (Array.isArray(d) ? d : (d.children || d.rows || [])).filter(function (c) { return c.is_active !== false; });
+      list.sort(function (a, b) { return String(a.first_name || '').localeCompare(String(b.first_name || '')); });
+      kidsLoaded = true;
+      $('rb-o-kids').innerHTML = list.map(function (c) {
+        return '<label><input type="checkbox" data-kid="' + c.id + '"' + (out.indexOf(c.id) !== -1 ? ' checked' : '') + '> ' + esc((c.preferred_name || c.first_name || '') + ' ' + (c.last_name || '')) + '</label>';
+      }).join('') || '<span class="hint">No children found.</span>';
+    }).catch(function () { $('rb-o-kids').innerHTML = '<span class="hint">The list of children could not be loaded. The other options still save.</span>'; });
+  }
+  $('rb-o-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var body = { board_sleep_check_minutes: $('rb-o-sleep').value, sleep_overdue_reminder: $('rb-o-late').value, board_nappy_hours: $('rb-o-nappy').value, board_weather: $('rb-o-weather').value, board_birthdays_children: $('rb-o-bday').value };
+    if (kidsLoaded) body.board_birthday_optout_child_ids = Array.prototype.map.call(document.querySelectorAll('#rb-o-kids [data-kid]:checked'), function (c) { return c.getAttribute('data-kid'); }).join(',');
+    Wren.api(API + '/options', { method: 'PUT', body: body }).then(function (r) { S.options = r.options; drawOptions(); msg('rb-o-msg', 'Saved.', 'ok'); })
+      .catch(function (e) { msg('rb-o-msg', errText(e, 'That did not save.'), 'bad'); });
+  });
+
+  function boot() { load(); }
+  if (window._wrenReady) boot(); else document.addEventListener('wren:ready', boot);
+})();
+</script>
+</body>
+</html>

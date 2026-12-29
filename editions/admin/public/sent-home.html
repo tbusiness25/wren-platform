@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <!-- b685 (2026-12-01) — this page now lives in Planning → Activities and resources → Sent home (/roost/planning.html#tab=activities/sent-home).
+     Opened on its own (an old link or bookmark) it goes there, keeping its query and #hash;
+     the tab loads it with ?embed=1 and it runs unchanged. Last standalone version: this file's .bak-b685-20261201 copy. -->
+<script data-b685-guard>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1'){var s=location.search.replace(/^\?/,'');location.replace("/roost/planning.html"+(s?'?'+s:'')+"#tab=activities/sent-home"+(location.hash.length>1?'&h='+encodeURIComponent(location.hash.slice(1)):''));}}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="wren-edition" content="admin">
+  <title>Sent Home — Wren Admin</title>
+  <link rel="stylesheet" href="/css/wren.css">
+<!-- b351 — the appearance engine, synchronous so a saved palette is on the page before first paint -->
+<script src="/js/wren-theme.js?v=b351"></script>
+  <link rel="stylesheet" href="/css/wren-shell-v2.css">
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js" defer></script>
+  <style>
+    /* b607 (2026-11-20) — "Sent home": homework, choir/music practice tracks +
+       lyrics, clubs & extracurriculars, home activities, spellings, reading,
+       letters home. Same plain tab bar as the EY twin of this page. */
+    #sh-tabs { display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; }
+    .sh-tab { min-height:40px; padding:9px 16px; border-radius:10px; border:1px solid var(--c-border);
+      background:var(--c-surface); color:var(--c-muted); font-size:.85rem; font-weight:700;
+      font-family:inherit; cursor:pointer; }
+    .sh-tab[aria-selected="true"] { background:var(--c-blue); border-color:var(--c-blue); color:var(--c-on-blue); }
+    .sh-panel.sh-off { display:none; }
+    .sh-filters { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; align-items:center; }
+    .sh-filters select, .sh-filters input { max-width:200px; }
+    .sh-cat-group { font-weight:700; font-size:13px; color:var(--c-muted); text-transform:uppercase;
+      letter-spacing:.05em; margin:16px 4px 8px; }
+    .sh-item { cursor:pointer; }
+    .sh-chip { display:inline-block; padding:2px 9px; border-radius:999px; font-size:.68rem; font-weight:700; }
+    .sh-chip-due { background:color-mix(in srgb,var(--c-warn) 13%,transparent); color:color-mix(in srgb,var(--c-warn) 72%,var(--c-text)); }
+    .sh-chip-future { background:color-mix(in srgb,var(--c-blue) 13%,transparent); color:color-mix(in srgb,var(--c-blue) 72%,var(--c-text)); }
+    #sh-club-members { margin-top:10px; padding-left:14px; border-left:2px solid var(--c-border); }
+    .sh-member-row { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 0; }
+  </style>
+</head>
+<body>
+<div id="wren-content">
+  <div class="page-header">
+    <div>
+      <div class="page-title">🎒 Sent Home</div>
+      <div class="page-subtitle">Homework, choir and music, clubs, things to do at home</div>
+    </div>
+  </div>
+
+  <div id="sh-tabs" role="tablist">
+    <button class="sh-tab" role="tab" aria-selected="true"  data-tab="items">Items</button>
+    <button class="sh-tab" role="tab" aria-selected="false" data-tab="clubs">Clubs</button>
+    <button class="sh-tab" role="tab" aria-selected="false" data-tab="categories">Categories</button>
+  </div>
+
+  <div class="sh-panel" id="sh-panel-items">
+    <div class="sh-filters">
+      <select class="form-control" id="f-category"><option value="">All categories</option></select>
+      <select class="form-control" id="f-audience">
+        <option value="">All audiences</option>
+        <option value="setting">Whole setting</option>
+        <option value="room">A room</option>
+        <option value="club">A club</option>
+      </select>
+      <button class="btn btn-primary" id="btn-new-item">+ New item</button>
+    </div>
+    <div id="sh-item-list"><div class="card" style="color:var(--c-muted)">Loading…</div></div>
+  </div>
+
+  <div class="sh-panel sh-off" id="sh-panel-clubs">
+    <div class="page-subtitle" style="margin-bottom:10px">A club's membership decides who sees items sent to it.</div>
+    <button class="btn btn-primary" id="btn-new-club" style="margin-bottom:12px">+ New club</button>
+    <div id="sh-club-list"><div class="card" style="color:var(--c-muted)">Loading…</div></div>
+  </div>
+
+  <div class="sh-panel sh-off" id="sh-panel-categories">
+    <div class="page-subtitle" style="margin-bottom:10px">The categories families can filter by — edit freely, nothing is deleted from existing items if you rename a label.</div>
+    <div id="sh-cat-editor"></div>
+    <button class="btn btn-primary" id="btn-save-categories" style="margin-top:10px">Save categories</button>
+  </div>
+</div>
+
+<script>
+let CATEGORIES = [], ROOMS = [], CLUBS = [], ITEMS = [];
+function escHtml(s) { return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function fmtDate(d) { return d ? new Date(d).toLocaleDateString('en-GB', { day:'numeric', month:'short', year:'numeric' }) : ''; }
+function catLabel(key) { const c = CATEGORIES.find(c => c.key === key); return c ? c.label : key; }
+
+async function readJsonOrFriendly(r) {
+  if (r.status === 413) throw { error: 'That file is too large for this connection (Roost\'s upload limit is lower than the EY tablets\'). Try a smaller file, or upload it from the EY app instead.' };
+  try { return await r.json(); }
+  catch (e) { throw { error: r.ok ? 'Unexpected response from the server.' : ('Request failed (' + r.status + ').') }; }
+}
+async function uploadForm(url, method, formData) {
+  const r = await fetch(url, { method, headers: Wren.authHeaders(), body: formData });
+  const d = await readJsonOrFriendly(r);
+  if (!r.ok) throw d;
+  return d;
+}
+
+async function loadCategories() {
+  CATEGORIES = await Wren.api('/api/sent-home/categories').catch(() => []);
+  const sel = document.getElementById('f-category');
+  sel.innerHTML = '<option value="">All categories</option>' +
+    CATEGORIES.map(c => `<option value="${escHtml(c.key)}">${escHtml(c.label)}</option>`).join('');
+  renderCategoryEditor();
+}
+function renderCategoryEditor() {
+  const el = document.getElementById('sh-cat-editor');
+  if (!el) return;
+  el.innerHTML = CATEGORIES.map((c, i) => `
+    <div style="display:flex;gap:8px;margin-bottom:6px;align-items:center">
+      <input class="form-control" style="max-width:160px" value="${escHtml(c.key)}" data-cat-key="${i}" placeholder="key">
+      <input class="form-control" value="${escHtml(c.label)}" data-cat-label="${i}" placeholder="Label shown to families">
+    </div>`).join('') + `<button class="btn btn-sm btn-ghost" id="btn-add-category" type="button">+ Add category</button>`;
+  document.getElementById('btn-add-category').addEventListener('click', () => {
+    CATEGORIES.push({ key: '', label: '' });
+    renderCategoryEditor();
+  });
+}
+
+// No /api/rooms list endpoint exists — LADN has exactly two rooms (CLAUDE.md).
+function loadRooms() { ROOMS = [{ id: 1, name: 'Baby Room' }, { id: 2, name: 'Pre-school' }]; }
+async function loadClubsQuiet() { CLUBS = await Wren.api('/api/sent-home/clubs').catch(() => []); }
+
+// ───────────────────────────── Items ─────────────────────────────
+async function loadItems() {
+  const p = new URLSearchParams();
+  const cat = document.getElementById('f-category').value;
+  if (cat) p.set('category', cat);
+  const aud = document.getElementById('f-audience').value;
+  if (aud) p.set('audience_type', aud);
+  ITEMS = await Wren.api('/api/sent-home?' + p.toString()).catch(() => []);
+  renderItems();
+}
+function audienceLine(r) {
+  if (r.audience_type === 'setting') return 'Whole setting';
+  if (r.audience_type === 'room') return r.room_name ? ('Room: ' + r.room_name) : 'A room';
+  if (r.audience_type === 'club') return r.club_name ? ('Club: ' + r.club_name) : 'A club';
+  return '';
+}
+function renderItems() {
+  const el = document.getElementById('sh-item-list');
+  if (!ITEMS.length) { el.innerHTML = '<div class="card" style="color:var(--c-muted)">Nothing here yet — tap <b>+ New item</b> to send something home.</div>'; return; }
+  const groups = {};
+  ITEMS.forEach(r => { (groups[r.category] = groups[r.category] || []).push(r); });
+  el.innerHTML = Object.keys(groups).map(cat => `
+    <div class="sh-cat-group">${escHtml(catLabel(cat))}</div>
+    <div style="display:grid;gap:8px">` +
+    groups[cat].map(r => `
+      <div class="card sh-item" data-id="${r.id}">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
+          <div style="flex:1;min-width:0">
+            <div style="font-weight:700">${escHtml(r.title)}</div>
+            <div style="font-size:12px;color:var(--c-muted);margin-top:4px">
+              ${audienceLine(r)} · ${r.file_count || 0} file${r.file_count === 1 ? '' : 's'}
+            </div>
+          </div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end">
+            ${r.due_date ? `<span class="sh-chip sh-chip-due">Due ${fmtDate(r.due_date)}</span>` : ''}
+            ${r.is_future ? `<span class="sh-chip sh-chip-future">From ${fmtDate(r.visible_from)}</span>` : ''}
+          </div>
+        </div>
+      </div>`).join('') + '</div>').join('');
+}
+
+async function openItemModal(id) {
+  let item;
+  try { item = await Wren.api('/api/sent-home/' + id); }
+  catch (e) { Wren.toast('Could not load item', 'error'); return; }
+  const filesHtml = (item.files || []).map(f => {
+    if (f.kind === 'lyrics') return `<div style="margin-bottom:10px"><div style="font-weight:700;font-size:.82rem;margin-bottom:4px">📝 ${escHtml(f.filename)}</div><pre style="white-space:pre-wrap;font-family:inherit;font-size:.85rem;color:var(--c-text);background:var(--c-surface-2);border-radius:8px;padding:10px">${escHtml(f.text_content)}</pre></div>`;
+    if (f.kind === 'link') return `<div style="margin-bottom:6px"><a href="${escHtml(f.external_url)}" target="_blank" rel="noopener">🔗 ${escHtml(f.filename)}</a></div>`;
+    const isAudio = /\.(mp3|m4a|wav)$/i.test(f.filename || '');
+    return `<div style="margin-bottom:8px">
+      <div style="font-size:.85rem;margin-bottom:4px">${isAudio ? '🎵' : '📄'} ${escHtml(f.filename)}</div>
+      ${isAudio ? `<audio controls style="width:100%" src="${escHtml(f.file_url)}"></audio>` : `<a href="${escHtml(f.file_url)}" target="_blank" rel="noopener" class="btn btn-sm btn-ghost">Open / download</a>`}
+    </div>`;
+  }).join('') || '<div style="color:var(--c-muted);font-size:.85rem">No files attached.</div>';
+
+  Wren.modal(escHtml(item.title), `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <span class="badge badge-grey">${escHtml(catLabel(item.category))}</span>
+      <span class="badge badge-grey">${escHtml(audienceLine(item))}</span>
+      ${item.due_date ? `<span class="sh-chip sh-chip-due">Due ${fmtDate(item.due_date)}</span>` : ''}
+    </div>
+    ${item.description ? `<div style="font-size:.85rem;color:var(--c-text);margin-bottom:12px;line-height:1.6">${escHtml(item.description)}</div>` : ''}
+    ${filesHtml}
+  `, [
+    { label: '📣 Tell families', class: 'btn-ghost', close: false, action: async () => {
+        try {
+          const r = await Wren.api('/api/sent-home/' + id + '/tell-families', { method: 'POST' });
+          Wren.toast('Draft created — opening the newsletter to review and send', 'success');
+          window.open('/roost/send.html?wm=newsletters/builder&id=' + r.newsletter_id, '_blank');
+        } catch (e) { Wren.toast('Failed: ' + (e.error || 'manager access required'), 'error'); }
+      } },
+    { label: '🗑️ Delete', class: 'btn-ghost', close: false, action: async () => {
+        if (!confirm('Remove "' + item.title + '"? This cannot be undone from here.')) return;
+        try {
+          await Wren.api('/api/sent-home/' + id, { method: 'DELETE' });
+          Wren.toast('Removed ✓', 'success');
+          document.querySelector('.wren-modal-overlay .modal-close')?.click();
+          loadItems();
+        } catch (e) { Wren.toast('Failed: ' + (e.error || 'manager access required'), 'error'); }
+      } },
+    { label: 'Close', class: 'btn-ghost' },
+  ]);
+}
+
+function audienceFieldsHtml() {
+  return `
+    <div class="form-group"><label class="form-label">Who it's for</label>
+      <select class="form-control" id="n-audience-type">
+        <option value="setting">Whole setting</option>
+        <option value="room">A room</option>
+        <option value="club">A club</option>
+      </select></div>
+    <div class="form-group" id="n-room-wrap" style="display:none"><label class="form-label">Room</label>
+      <select class="form-control" id="n-room">${ROOMS.map(r => `<option value="${r.id}">${escHtml(r.name)}</option>`).join('')}</select></div>
+    <div class="form-group" id="n-club-wrap" style="display:none"><label class="form-label">Club</label>
+      <select class="form-control" id="n-club">${CLUBS.map(c => `<option value="${c.id}">${escHtml(c.name)}</option>`).join('')}</select></div>`;
+}
+
+function newItemModal() {
+  Wren.modal('Send something home', `
+    <div class="form-group"><label class="form-label">Title *</label>
+      <input class="form-control" id="n-title" placeholder="e.g. Choir practice — 'Autumn Leaves'"></div>
+    <div class="form-group"><label class="form-label">Category</label>
+      <select class="form-control" id="n-category">${CATEGORIES.map(c => `<option value="${escHtml(c.key)}">${escHtml(c.label)}</option>`).join('')}</select></div>
+    <div class="form-group"><label class="form-label">Description</label>
+      <textarea class="form-control" id="n-desc" rows="2" placeholder="Optional"></textarea></div>
+    ${audienceFieldsHtml()}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div class="form-group"><label class="form-label">Due date</label>
+        <input class="form-control" id="n-due" type="date"></div>
+      <div class="form-group"><label class="form-label">Visible from</label>
+        <input class="form-control" id="n-visible" type="date"></div>
+    </div>
+    <div class="form-group"><label class="form-label">Files</label>
+      <input class="form-control" id="n-files" type="file" multiple>
+      <div style="font-size:.72rem;color:var(--c-muted);margin-top:4px">PDF, image, audio (mp3/m4a) or video (mp4) — Roost's own upload limit is lower than the EY tablets', so a larger clip is best added from EY.</div></div>
+    <div class="form-group"><label class="form-label">Links (one per line)</label>
+      <textarea class="form-control" id="n-links" rows="2" placeholder="https://… (optional)"></textarea></div>
+    <div class="form-group"><label class="form-label">Lyrics / text to read (optional)</label>
+      <textarea class="form-control" id="n-lyrics" rows="3" placeholder="Paste the words here — shown as plain text to families"></textarea></div>
+  `, [
+    { label: 'Send home', class: 'btn-primary', close: false, action: async () => {
+        const title = document.getElementById('n-title').value.trim();
+        if (!title) { Wren.toast('Title required', 'warning'); return; }
+        const fd = new FormData();
+        fd.set('title', title);
+        fd.set('category', document.getElementById('n-category').value);
+        fd.set('description', document.getElementById('n-desc').value.trim());
+        const audType = document.getElementById('n-audience-type').value;
+        fd.set('audience_type', audType);
+        if (audType === 'room') fd.set('audience_room_id', document.getElementById('n-room').value);
+        if (audType === 'club') fd.set('audience_club_id', document.getElementById('n-club').value);
+        fd.set('due_date', document.getElementById('n-due').value);
+        fd.set('visible_from', document.getElementById('n-visible').value);
+        const links = document.getElementById('n-links').value.split('\n').map(s => s.trim()).filter(Boolean).map(url => ({ url }));
+        fd.set('links', JSON.stringify(links));
+        fd.set('lyrics_text', document.getElementById('n-lyrics').value.trim());
+        const files = document.getElementById('n-files').files;
+        for (const f of files) fd.append('files', f);
+        try {
+          await uploadForm('/api/sent-home', 'POST', fd);
+          Wren.toast('Sent home ✓', 'success');
+          document.querySelector('.wren-modal-overlay .modal-close')?.click();
+          loadItems();
+        } catch (e) { Wren.toast('Failed: ' + (e.error || 'see console'), 'error'); }
+      } },
+    { label: 'Cancel', class: 'btn-ghost' },
+  ]);
+  setTimeout(() => {
+    const sel = document.getElementById('n-audience-type');
+    const sync = () => {
+      document.getElementById('n-room-wrap').style.display = sel.value === 'room' ? '' : 'none';
+      document.getElementById('n-club-wrap').style.display = sel.value === 'club' ? '' : 'none';
+    };
+    sel.addEventListener('change', sync);
+    sync();
+  }, 50);
+}
+
+// ───────────────────────────── Clubs ─────────────────────────────
+async function loadClubs() { CLUBS = await Wren.api('/api/sent-home/clubs').catch(() => []); renderClubs(); }
+function renderClubs() {
+  const el = document.getElementById('sh-club-list');
+  if (!CLUBS.length) { el.innerHTML = '<div class="card" style="color:var(--c-muted)">No clubs yet — tap <b>+ New club</b> to start one.</div>'; return; }
+  el.innerHTML = CLUBS.map(c => `
+    <div class="card club-row" data-id="${c.id}" style="margin-bottom:8px;cursor:pointer">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div>
+          <div style="font-weight:700">${escHtml(c.name)}</div>
+          <div style="font-size:12px;color:var(--c-muted)">${c.member_count} member${c.member_count === 1 ? '' : 's'}${c.description ? ' · ' + escHtml(c.description) : ''}</div>
+        </div>
+        <span style="color:var(--c-muted)">▾</span>
+      </div>
+      <div class="sh-club-body" data-id="${c.id}" hidden></div>
+    </div>`).join('');
+}
+async function toggleClubMembers(clubId, body) {
+  if (!body.hidden) { body.hidden = true; return; }
+  body.hidden = false;
+  body.innerHTML = '<div style="color:var(--c-muted);font-size:.82rem">Loading…</div>';
+  const members = await Wren.api('/api/sent-home/clubs/' + clubId + '/members').catch(() => []);
+  body.innerHTML = `
+    <div>
+      ${members.map(m => `
+        <div class="sh-member-row">
+          <span>${escHtml(m.display_name)} ${escHtml(m.last_name)}${m.room_name ? ' · ' + escHtml(m.room_name) : ''}</span>
+          <button class="btn btn-sm btn-ghost" data-remove-child="${m.child_id}" data-club="${clubId}">Remove</button>
+        </div>`).join('') || '<div style="color:var(--c-muted);font-size:.82rem;margin-bottom:8px">No children yet.</div>'}
+    </div>
+    <div style="display:flex;gap:6px;margin-top:8px">
+      <input class="form-control" placeholder="Search a child by name…" data-add-search="${clubId}" style="flex:1">
+      <button class="btn btn-sm btn-primary" data-add-go="${clubId}">Add</button>
+    </div>
+    <div data-add-results="${clubId}" style="margin-top:6px;font-size:.82rem"></div>`;
+}
+function newClubModal() {
+  Wren.modal('New club', `
+    <div class="form-group"><label class="form-label">Name *</label>
+      <input class="form-control" id="c-name" placeholder="e.g. Choir"></div>
+    <div class="form-group"><label class="form-label">Description</label>
+      <input class="form-control" id="c-desc" placeholder="Optional"></div>
+  `, [
+    { label: 'Create', class: 'btn-primary', close: false, action: async () => {
+        const name = document.getElementById('c-name').value.trim();
+        if (!name) { Wren.toast('Name required', 'warning'); return; }
+        try {
+          await Wren.api('/api/sent-home/clubs', { method: 'POST', body: { name, description: document.getElementById('c-desc').value.trim() } });
+          Wren.toast('Club created ✓', 'success');
+          document.querySelector('.wren-modal-overlay .modal-close')?.click();
+          loadClubs();
+        } catch (e) { Wren.toast('Failed: ' + (e.error || 'see console'), 'error'); }
+      } },
+    { label: 'Cancel', class: 'btn-ghost' },
+  ]);
+}
+
+document.addEventListener('wren:ready', async function () {
+  await Promise.all([loadCategories(), loadRooms(), loadClubsQuiet()]);
+  loadItems();
+
+  document.querySelectorAll('.sh-tab').forEach(t => t.addEventListener('click', () => {
+    document.querySelectorAll('.sh-tab').forEach(x => x.setAttribute('aria-selected', x === t ? 'true' : 'false'));
+    ['items', 'clubs', 'categories'].forEach(name =>
+      document.getElementById('sh-panel-' + name).classList.toggle('sh-off', t.dataset.tab !== name));
+    if (t.dataset.tab === 'clubs') loadClubs();
+  }));
+
+  document.getElementById('btn-new-item').addEventListener('click', newItemModal);
+  document.getElementById('btn-new-club').addEventListener('click', newClubModal);
+  ['f-category', 'f-audience'].forEach(id => document.getElementById(id).addEventListener('change', loadItems));
+  document.getElementById('sh-item-list').addEventListener('click', e => {
+    const card = e.target.closest('.sh-item');
+    if (card) openItemModal(parseInt(card.dataset.id, 10));
+  });
+
+  document.getElementById('btn-save-categories').addEventListener('click', async () => {
+    const rows = [...document.querySelectorAll('[data-cat-key]')].map((input, i) => ({
+      key: input.value.trim(),
+      label: document.querySelector(`[data-cat-label="${i}"]`).value.trim(),
+    })).filter(c => c.key && c.label);
+    try {
+      CATEGORIES = await Wren.api('/api/sent-home/categories', { method: 'PUT', body: { categories: rows } });
+      Wren.toast('Categories saved ✓', 'success');
+      const sel = document.getElementById('f-category');
+      sel.innerHTML = '<option value="">All categories</option>' + CATEGORIES.map(c => `<option value="${escHtml(c.key)}">${escHtml(c.label)}</option>`).join('');
+      renderCategoryEditor();
+    } catch (e) { Wren.toast('Failed: ' + (e.error || 'manager access required'), 'error'); }
+  });
+
+  document.getElementById('sh-club-list').addEventListener('click', async e => {
+    const removeBtn = e.target.closest('[data-remove-child]');
+    if (removeBtn) {
+      const clubId = removeBtn.dataset.club, childId = removeBtn.dataset.removeChild;
+      try {
+        await Wren.api('/api/sent-home/clubs/' + clubId + '/members/' + childId, { method: 'DELETE' });
+        const body = document.querySelector(`.sh-club-body[data-id="${clubId}"]`);
+        body.hidden = true; toggleClubMembers(clubId, body);
+        loadClubs();
+      } catch (err) { Wren.toast('Failed', 'error'); }
+      return;
+    }
+    const addGo = e.target.closest('[data-add-go]');
+    if (addGo) {
+      const clubId = addGo.dataset.addGo;
+      const input = document.querySelector(`[data-add-search="${clubId}"]`);
+      const resultsEl = document.querySelector(`[data-add-results="${clubId}"]`);
+      const q = input.value.trim();
+      if (!q) return;
+      try {
+        const results = await Wren.api('/api/children/search?q=' + encodeURIComponent(q) + '&limit=8');
+        const kids = results.results || results || [];
+        if (!kids.length) { resultsEl.innerHTML = 'No matches.'; return; }
+        resultsEl.innerHTML = kids.map(k => `<button class="btn btn-sm btn-ghost" data-pick-child="${k.id}" data-pick-club="${clubId}" style="margin:2px">${escHtml(k.preferred_name || k.first_name)} ${escHtml(k.last_name)}</button>`).join('');
+      } catch (err) { resultsEl.innerHTML = 'Search failed.'; }
+      return;
+    }
+    const pick = e.target.closest('[data-pick-child]');
+    if (pick) {
+      try {
+        await Wren.api('/api/sent-home/clubs/' + pick.dataset.pickClub + '/members', { method: 'POST', body: { child_id: parseInt(pick.dataset.pickChild, 10) } });
+        Wren.toast('Added ✓', 'success');
+        const clubId = pick.dataset.pickClub;
+        const body = document.querySelector(`.sh-club-body[data-id="${clubId}"]`);
+        body.hidden = true; toggleClubMembers(clubId, body);
+        loadClubs();
+      } catch (err) { Wren.toast('Failed: ' + (err.error || 'already a member'), 'error'); }
+      return;
+    }
+    const row = e.target.closest('.club-row');
+    if (row && !e.target.closest('input,button')) {
+      const body = row.querySelector('.sh-club-body');
+      toggleClubMembers(row.dataset.id, body);
+    }
+  });
+});
+</script>
+</body>
+</html>

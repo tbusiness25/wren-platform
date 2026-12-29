@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- b685 (2026-12-01) — this page now lives in Briefing → Today → Today (older page) (/roost/briefing.html#tab=today/old-today).
+     Opened on its own (an old link or bookmark) it goes there, keeping its query and #hash;
+     the tab loads it with ?embed=1 and it runs unchanged. Last standalone version: this file's .bak-b685-20261201 copy. -->
+<script data-b685-guard>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1'){var s=location.search.replace(/^\?/,'');location.replace("/roost/briefing.html"+(s?'?'+s:'')+"#tab=today/old-today"+(location.hash.length>1?'&h='+encodeURIComponent(location.hash.slice(1)):''));}}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="wren-edition" content="admin">
+<title>Today — Wren Admin</title>
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script>
+<link rel="stylesheet" href="/css/wren-shell-v2.css">
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js" defer></script>
+<script src="/js/wren-task-detail.js?v=b704" defer></script>
+<style>
+  .tp-wrap { max-width: 760px; margin: 0 auto; padding: 18px 16px 60px; }
+  .tp-head h1 { font-size: 1.45rem; margin: 0 0 4px; color: var(--c-text); }
+  .tp-head p { margin: 0 0 16px; color: var(--c-text-muted); font-size: .92rem; }
+  .tp-who { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
+  .tp-who button { border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text); border-radius: 999px; padding: 6px 14px; font-size: .88rem; cursor: pointer; }
+  .tp-who button[aria-pressed="true"] { background: var(--c-blue); border-color: var(--c-blue); color: var(--c-on-accent, #fff); }
+  .tp-card { display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: start; background: var(--c-surface);
+             border: 1px solid var(--c-border); border-radius: 14px; padding: 12px 14px; margin-bottom: 10px; }
+  .tp-num { width: 30px; height: 30px; border-radius: 50%; background: var(--c-blue); color: var(--c-on-accent, #fff);
+            display: grid; place-items: center; font-weight: 700; }
+  .tp-title { font-weight: 600; color: var(--c-text); cursor: pointer; line-height: 1.3; }
+  .tp-why { color: var(--c-text-muted); font-size: .84rem; margin-top: 3px; }
+  .tp-done { border: 1px solid var(--c-border); background: transparent; color: var(--c-text); border-radius: 10px; padding: 7px 12px; cursor: pointer; font-size: .86rem; white-space: nowrap; }
+  .tp-done:hover { border-color: var(--c-green, #16a34a); color: var(--c-green, #16a34a); }
+  .tp-quick .tp-num { background: var(--c-surface-2, #e2e8f0); color: var(--c-text); }
+  .tp-sec { font-size: .78rem; letter-spacing: .05em; text-transform: uppercase; color: var(--c-text-muted); margin: 22px 0 8px; }
+  .tp-usual li { color: var(--c-text); margin: 4px 0; font-size: .92rem; }
+  .tp-empty { padding: 26px; text-align: center; color: var(--c-text-muted); border: 1px dashed var(--c-border); border-radius: 14px; }
+  .tp-foot { color: var(--c-text-muted); font-size: .84rem; margin-top: 18px; }
+  @media (max-width: 480px) { .tp-card { grid-template-columns: 28px 1fr; } .tp-done { grid-column: 2; justify-self: start; } }
+</style>
+</head>
+<body>
+<main class="tp-wrap" id="tp">
+  <div class="tp-head">
+    <h1>☀️ Today</h1>
+    <p id="tp-sub">Working out what matters most today…</p>
+  </div>
+  <div class="tp-who" id="tp-who" hidden></div>
+  <!-- b669: this week's management-rhythm jobs come first (additive; the pick below is unchanged) -->
+  <div id="tp-rhythm"></div>
+  <div id="tp-list"></div>
+  <div id="tp-usual"></div>
+  <!-- b671: Pattern watch — the things nobody sees from one screen (additive; renders nothing if /api/pattern-watch is not there) -->
+  <div id="tp-pattern"></div>
+  <p class="tp-foot">Picked by a fixed rule: deadlines first, then overdue, urgent, statutory and money work, then what you've already started. Tick one off and the next one moves up. All your tasks are on <a href="/roost/tasks.html?wm=board/old-tasks">Tasks</a>.</p>
+</main>
+<script>
+(function () {
+  var staffId = null;
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+  function render(p) {
+    var sub = document.getElementById('tp-sub');
+    var d = new Date(p.date + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+    sub.textContent = d + ' — ' + (p.must.length ? p.must.length + ' thing' + (p.must.length === 1 ? '' : 's') + ' to do' : 'nothing urgent') +
+      (p.counts.overdue ? ' · ' + p.counts.overdue + ' overdue in all' : '') + ' · ' + p.counts.open + ' open';
+    // b669 — this week's rhythm jobs first
+    var rw = p.rhythm_week, rbox = document.getElementById('tp-rhythm');
+    if (rw && rw.items && rw.items.length) {
+      var hm = function (m) { return m >= 60 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) : '') : m + ' min'; };
+      rbox.innerHTML = '<div class="tp-sec" style="margin-top:0">This week\'s rhythm · ' + rw.items.length + ' job' + (rw.items.length === 1 ? '' : 's') + ' · about ' + hm(rw.left_minutes) + ' left'
+        + ' · <a href="/roost/tasks.html?wm=routines/rhythm">the whole rhythm</a></div>' + rw.items.map(function (m) {
+          return '<div class="tp-card tp-quick"' + (m.done ? ' style="opacity:.6"' : '') + '><div class="tp-num">' + (m.done ? '✓' : '🗓') + '</div><div><div class="tp-title" data-open="' + m.id + '"' + (m.done ? ' style="text-decoration:line-through"' : '') + '>' + esc(m.title)
+            + '</div><div class="tp-why">' + esc(m.day) + (m.late ? ' (late)' : '') + ' · ' + esc(m.why) + (m.link ? ' · <a href="' + esc(m.link) + '">open it</a>' : '') + '</div></div>'
+            + (m.done ? '<span></span>' : '<button class="tp-done" data-done="' + m.id + '">✓ Done</button>') + '</div>';
+        }).join('') + '<div class="tp-sec">What matters most today</div>';
+    } else rbox.innerHTML = '';
+    var list = document.getElementById('tp-list');
+    if (!p.must.length && !p.quick) { list.innerHTML = '<div class="tp-empty">Nothing with a date or a deadline needs you today. 🎉</div>'; }
+    else {
+      list.innerHTML = p.must.map(function (m, i) {
+        return '<div class="tp-card"><div class="tp-num">' + (i + 1) + '</div><div><div class="tp-title" data-open="' + m.id + '">' + esc(m.title) +
+          '</div><div class="tp-why">' + esc(m.why) + (m.area ? ' · ' + esc(m.area) : '') + '</div></div>' +
+          '<button class="tp-done" data-done="' + m.id + '">✓ Done</button></div>';
+      }).join('') + (p.quick ? '<div class="tp-sec">If you get five minutes</div><div class="tp-card tp-quick"><div class="tp-num">✦</div><div><div class="tp-title" data-open="' +
+        p.quick.id + '">' + esc(p.quick.title) + '</div><div class="tp-why">' + esc(p.quick.why) + '</div></div><button class="tp-done" data-done="' + p.quick.id + '">✓ Done</button></div>' : '');
+    }
+    var u = document.getElementById('tp-usual');
+    u.innerHTML = (p.usually_this_month && p.usually_this_month.length)
+      ? '<div class="tp-sec">Usually around this time of year</div><ul class="tp-usual">' + p.usually_this_month.map(function (x) {
+          return '<li>' + esc(x.activity) + (x.years_seen ? ' <span class="tp-why">(seen ' + x.years_seen + ' years)</span>' : '') + '</li>'; }).join('') + '</ul>'
+      : '';
+  }
+  function load() {
+    var q = staffId ? '?staff=' + staffId : '';
+    return window.Wren.api('/api/tasks/today' + q).then(render).catch(function () {
+      document.getElementById('tp-sub').textContent = 'Could not work out today. Try again in a minute.';
+    });
+  }
+  function whoButtons() {
+    var me = (window.Wren && window.Wren.user) ? window.Wren.user : null;
+    var role = me && me.role;
+    if (!(me && (Number(me.id) === 1 || role === 'admin' || role === 'manager' || role === 'owner'))) return;
+    var people = [[null, 'Me'], [1, 'the owner'], [13, 'the office manager'], [43, 'the admissions lead']].filter(function (x) { return x[0] === null || Number(x[0]) !== Number(me.id); });
+    var box = document.getElementById('tp-who');
+    box.innerHTML = people.map(function (x) { return '<button type="button" data-staff="' + (x[0] || '') + '" aria-pressed="' + (x[0] === null) + '">' + x[1] + '</button>'; }).join('');
+    box.hidden = false;
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      staffId = b.dataset.staff ? Number(b.dataset.staff) : null;
+      box.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+      load();
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var done = e.target.closest('[data-done]');
+    if (done) {
+      done.disabled = true; done.textContent = 'Saving…';
+      window.Wren.api('/api/tasks/' + done.dataset.done + '/complete', { method: 'POST', body: JSON.stringify({}) })
+        .then(function () { if (window.Wren.toast) window.Wren.toast('Done — nice one', 'success', 2000); return load(); })
+        .catch(function () { done.disabled = false; done.textContent = '✓ Done'; if (window.Wren.toast) window.Wren.toast('Could not save', 'error'); });
+      return;
+    }
+    var open = e.target.closest('[data-open]');
+    if (open && window.WrenTaskDetail) window.WrenTaskDetail.open(Number(open.dataset.open), { onChange: load });
+  });
+  document.addEventListener('wren:ready', function () { whoButtons(); load(); });
+  // b671 — Pattern watch, after the day's pick. Its own script and its own API call: if either is missing the page is unchanged.
+  document.addEventListener('wren:ready', function () {
+    var box = document.getElementById('tp-pattern');
+    if (!box || box.__patternWatch) return;
+    var go = function () { try { window.WrenPatternWatch.mount(box); if (location.hash === '#pattern-watch') setTimeout(function () { box.scrollIntoView(); }, 600); } catch (e) { box.hidden = true; } };
+    if (window.WrenPatternWatch) return go();
+    var sc = document.createElement('script'); sc.src = '/js/wren-pattern-watch.js?v=ins1224'; sc.onload = go; document.head.appendChild(sc);
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="wren-edition" content="admin">
+<title>How the owner writes · Roost</title>
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script>
+<link rel="stylesheet" href="/css/wren-shell-v2.css">
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js?v=b709b" defer></script>
+<style>
+  #ws { padding: 14px 18px 60px; max-width: 860px; color: var(--c-text); }
+  #ws h1 { font-size: 21px; margin: 0 0 6px; }
+  #ws p { font-size: 14.5px; line-height: 1.55; margin: 0 0 10px; max-width: 76ch; }
+  #ws .muted { color: var(--c-muted); font-size: 13px; }
+  #ws .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+  #ws .btn { display: inline-flex; align-items: center; min-height: 42px; padding: 6px 14px; border-radius: 10px; border: 1px solid var(--c-border-strong, var(--c-border)); background: transparent; color: var(--c-text); font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+  #ws .btn[aria-pressed="true"], #ws .btn.primary { background: var(--c-blue); border-color: var(--c-blue); color: var(--c-on-blue, var(--c-on-fill)); }
+  #ws .card { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 12px; padding: 14px; margin: 0 0 12px; }
+  #ws label.f { display: block; font-weight: 700; font-size: 13.5px; margin: 12px 0 4px; }
+  #ws textarea, #ws input[type=text] { width: 100%; box-sizing: border-box; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--c-border-strong, var(--c-border)); background: var(--c-bg); color: var(--c-text); font: inherit; font-size: 14px; }
+  #ws textarea { min-height: 68px; resize: vertical; }
+  #ws .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  #ws .msg { font-size: 13.5px; margin-top: 8px; } #ws .msg.ok { color: var(--c-ok); } #ws .msg.bad { color: var(--c-danger); }
+  #ws pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div id="ws"><p class="muted">Loading…</p></div>
+<script>
+(function () {
+  'use strict';
+  var API = '/api/writing-style', S = null, reg = 'parents', box;
+  var TEXT = [['greeting', 'Greeting'], ['sign_off', 'Sign-off'], ['length', 'Length'], ['warmth', 'Warmth'], ['how_he_says_no', 'How you say no']];
+  var LISTS = [['habits', 'Plain-English habits (one a line)'], ['phrases_used', 'Phrases you use (one a line)'], ['phrases_avoided', 'Phrases you avoid (one a line)'], ['snippets', 'Three example snippets (one a line, no real names or details)']];
+  function h(tag, attrs) {
+    var el = document.createElement(tag), i, k;
+    if (attrs) for (k in attrs) { var v = attrs[k]; if (v === null || v === undefined || v === false) continue; if (k === 'text') el.textContent = v; else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? '' : v); }
+    for (i = 2; i < arguments.length; i++) add(el, arguments[i]);
+    return el;
+  }
+  function add(el, c) { if (c === null || c === undefined || c === false) return; if (Array.isArray(c)) c.forEach(function (x) { add(el, x); }); else el.appendChild(typeof c === 'object' ? c : document.createTextNode(String(c))); }
+  function say(el, text, kind) { el.textContent = text; el.className = 'msg ' + (kind || ''); }
+  function why(e) { return (e && (e.message || (e.body && e.body.message))) || 'Something went wrong.'; }
+
+  function draw() {
+    box.textContent = '';
+    var general = reg === 'general';
+    var r = general ? S.body.general : S.body.registers[reg];
+    var fields = {}, out = h('div', { class: 'msg', role: 'status' }), top = h('div', { class: 'msg', role: 'status' });
+    var on = h('input', { type: 'checkbox', id: 'ws-on', onchange: function (e) {
+      Wren.api(API, { method: 'PUT', body: { enabled: e.target.checked } }).then(function () { S.enabled = e.target.checked; say(top, S.enabled ? 'Drafts now use this style.' : 'Switched off: drafts are written as before.', 'ok'); })
+        .catch(function (x) { e.target.checked = !e.target.checked; say(top, why(x), 'bad'); });
+    } });
+    on.checked = !!S.enabled;
+    var tabs = h('div', { class: 'tabs', role: 'group', 'aria-label': 'Who it is to' }, S.registers.concat([['general', 'Quick notes']]).map(function (x) {
+      return h('button', { type: 'button', class: 'btn', 'aria-pressed': reg === x[0] ? 'true' : 'false', onclick: function () { reg = x[0]; draw(); }, text: x[1] });
+    }));
+    var card = h('div', { class: 'card' });
+    if (r.samples != null) add(card, h('p', { class: 'muted', text: 'Learned from ' + r.samples + ' emails you sent' + (r.thin ? ' (few, so treat with care)' : '') + (r.stats ? '. Middle length ' + r.stats.median_words + ' words.' : '.') }));
+    if (general) add(card, h('p', { class: 'muted', text: 'From messages you typed to Claude. Only the phrases you avoid are used in drafts.' }));
+    TEXT.forEach(function (f) { var t = h('textarea', { id: 'ws-' + f[0], maxlength: '600' }); t.value = r[f[0]] || ''; fields[f[0]] = t; add(card, [h('label', { class: 'f', for: 'ws-' + f[0], text: f[1] }), t]); });
+    LISTS.forEach(function (f) { var t = h('textarea', { id: 'ws-' + f[0] }); t.value = (r[f[0]] || []).join('\n'); t.rows = f[0] === 'snippets' ? 5 : 4; fields[f[0]] = t; add(card, [h('label', { class: 'f', for: 'ws-' + f[0], text: f[1] }), t]); });
+    function save(keep) {
+      var next = {}; Object.keys(r).forEach(function (k) { next[k] = r[k]; });
+      TEXT.forEach(function (f) { next[f[0]] = fields[f[0]].value; });
+      LISTS.forEach(function (f) { next[f[0]] = fields[f[0]].value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean); });
+      var body = JSON.parse(JSON.stringify(S.body));
+      if (general) body.general = next; else body.registers[reg] = next;
+      Wren.api(API, { method: 'PUT', body: { body: body, keep_anyway: !!keep } }).then(function () { return load().then(function () { say(document.getElementById('ws-saved'), 'Saved.', 'ok'); }); })
+        .catch(function (e) {
+          say(out, why((e && e.body) || e), 'bad');
+          if (/names or contact/.test(why((e && e.body) || e))) add(out, h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', onclick: function () { save(true); }, text: 'They are ordinary words: save anyway' })));
+        });
+    }
+    out.id = 'ws-saved';
+    add(card, [h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn primary', onclick: function () { save(false); }, text: 'Save' })), out]);
+    var shown = h('pre');
+    add(box, [
+      h('h1', { text: 'How the owner writes' }),
+      h('p', { text: 'The nursery’s own AI learned this from your sent emails and typed notes. It is added to invoice replies, inbox drafts, decision messages, parent message drafts and letters you ask Wren to write. It changes the voice only: facts, figures and safety rules stay as they were. Nothing is ever sent by it.' }),
+      h('div', { class: 'card' }, h('div', { class: 'row', style: 'margin:0' }, on, h('label', { for: 'ws-on', text: 'Use this style in drafts' })), top,
+        h('p', { class: 'muted', text: S.loaded ? 'Last saved ' + String(S.saved_at).slice(0, 10) + (S.source === 'edited' ? ', edited by you.' : ', as learned.') : 'Nothing has been learned on this system yet. You can write it yourself.' })),
+      tabs, card,
+      general ? null : h('details', { class: 'card', ontoggle: function (e) { if (e.target.open) Wren.api(API + '/block?register=' + reg).then(function (x) { shown.textContent = x.block || '(nothing: drafts are written as before)'; }).catch(function (x) { shown.textContent = why(x); }); } },
+        h('summary', { text: 'See exactly what a draft is told' }), shown)
+    ]);
+  }
+  function load() { return Wren.api(API).then(function (d) { S = d; draw(); }); }
+  function boot() { box = document.getElementById('ws'); load().catch(function (e) { box.textContent = why(e); }); }
+  // rule 7: never before wren:ready
+  if (window._wrenReady) boot(); else document.addEventListener('wren:ready', boot);
+})();
+</script>
+</body>
+</html>

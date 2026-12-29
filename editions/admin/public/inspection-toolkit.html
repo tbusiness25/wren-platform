@@ -1,0 +1,92 @@
+<!DOCTYPE html><html lang="en"><head>
+<meta charset="utf-8"><!-- b685 (2026-12-01) — this page lives in Quality and inspection → Ofsted's toolkit (/roost/inspection-ready.html#tab=toolkit).
+     Opened on its own (an old link or bookmark) it goes there, keeping its query and #hash; the tab loads it with ?embed=1.
+     b772 (2026-12-18): rebuilt on the renewed framework. It now shows Ofsted's own look-at points for each of the seven
+     areas (toolkit v2.0, quoted), the evidence cards beside them, and an OPTIONAL note per point: Ofsted asks for no
+     written evidence per standard, so the old "answered 3 of 5" target is gone. The area's self-evaluation itself is on
+     the first tab (quality-inspection.html). The 2019 toolkit and its answers are kept, read-only, behind a switch.
+     Last 2019 version of this page: .bak-b772-20261218. Colour tokens only. -->
+<script data-b685-guard>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1'){var s=location.search.replace(/^\?/,'');location.replace("/roost/inspection-ready.html"+(s?'?'+s:'')+"#tab=toolkit"+(location.hash.length>1?'&h='+encodeURIComponent(location.hash.slice(1)):''));}}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="wren-edition" content="admin">
+<title>Ofsted’s toolkit · Wren</title>
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script><link rel="stylesheet" href="/css/wren-shell-v2.css">
+<link rel="stylesheet" href="/css/wren-quality.css?v=b772">
+<script src="/js/wren-core.js"></script>
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js"></script>
+</head><body data-portal="admin">
+<div class="v2-page q-wrap">
+  <h1 class="page-title">📘 Ofsted’s toolkit, area by area</h1>
+  <p class="q-sub">What inspectors look at in each area, in Ofsted’s own words, with what Wren already holds beside it. A note against a point is optional: Ofsted asks for nothing written.</p>
+  <div id="it-banner"></div>
+  <div class="q-row" style="margin-bottom:12px">
+    <a class="q-btn" href="/roost/inspection-ready.html#tab=ready" target="_top">Self-evaluate an area</a>
+    <a class="q-btn" id="it-export" href="/api/inspection-toolkit/export" target="_blank" rel="noopener">Export as JSON</a>
+    <button class="q-btn link" type="button" id="it-switch"></button>
+  </div>
+  <div id="it-areas"><div class="q-panel"><p class="q-muted">Loading…</p></div></div>
+</div>
+<script>
+(function(){
+  'use strict';
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  let VERSION = null, D = null;
+  const SAYS = { supports: 'Supports', weakens: 'Weakens', mixed: 'Mixed', neutral: 'For information', no_data: 'No data yet' };
+
+  function lookFor(text) {
+    const lines = String(text || '').split('\n');
+    const lead = lines.shift();
+    const pts = lines.filter(Boolean);
+    return `<p class="q-muted">${esc(lead)}</p>` + (pts.length ? `<ul class="q-list">${pts.map(l => `<li${/^\s+–/.test(l) ? ' style="margin-left:18px"' : ''}>${esc(l.replace(/^\s*[•–]\s*/, ''))}</li>`).join('')}</ul>` : '');
+  }
+  function evidence(list) {
+    if (!list || !list.length) return '';
+    return `<details class="q-fold"><summary>What Wren already holds (${list.length} cards)</summary><div class="q-cards">${list.filter(Boolean).map(c => `
+      <div class="q-card ${esc(c.direction || '')}"><div class="t">${esc(c.title || '')}</div><div class="d">${esc(c.label)}</div>
+      <div class="f"><span class="q-says ${esc(c.direction || '')}">${esc(SAYS[c.direction] || '')}</span>${c.link ? `<a href="${esc(c.link)}" target="_top">Open in Wren</a>` : ''}</div></div>`).join('')}</div></details>`;
+  }
+  function crit(c, archived) {
+    const saved = c.updated_at ? 'Saved ' + new Date(c.updated_at).toLocaleDateString('en-GB') + (c.updated_by_name ? ' by ' + esc(c.updated_by_name) : '') + ' · v' + c.version : '';
+    return `<div class="q-gap" data-crit="${c.id}"><h3 style="margin-top:0">${esc(c.criterion)}</h3>${lookFor(c.look_for)}
+      ${c.source ? `<div class="q-src">${esc(c.source)}</div>` : ''}
+      ${c.evidence ? `<div class="q-note ${c.evidence.rag === 'red' ? 'bad' : c.evidence.rag === 'amber' ? 'warn' : ''}" style="margin-top:8px">${esc(c.evidence.label)}</div>` : ''}
+      ${archived ? (c.body ? `<div class="q-quote" style="white-space:pre-wrap">${esc(c.body)}</div><div class="q-src">${saved}</div>` : '<p class="q-muted">No answer was written.</p>')
+        : `<details class="q-fold" ${c.body ? 'open' : ''}><summary>${c.body ? 'Our note' : 'Add a note (optional)'}</summary>
+            <textarea class="q-in it-answer" maxlength="8000" aria-label="Our note on ${esc(c.criterion)}">${esc(c.body || '')}</textarea>
+            <div class="q-row" style="margin-top:8px"><button class="q-btn it-save" type="button">Save note</button><span class="q-muted">${saved}</span></div></details>`}
+    </div>`;
+  }
+  async function load() {
+    const el = document.getElementById('it-areas');
+    try {
+      D = await Wren.api('/api/inspection-toolkit/areas' + (VERSION ? '?version=' + encodeURIComponent(VERSION) : ''));
+      const tk = D.framework && D.framework.toolkit;
+      document.getElementById('it-banner').innerHTML = D.archived
+        ? `<div class="q-note warn"><b>Archived.</b> ${esc(D.framework.label)}. These are the answers written before the renewed framework. They can be read but not changed.</div>`
+        : `<div class="q-note">${esc(D.framework.label)}${tk ? `. Quoted from ${esc(tk.publisher)}, ${esc(tk.title)}, ${esc(tk.version)} (${esc(tk.updated)}), <a href="${esc(tk.url)}" target="_blank" rel="noopener">PDF</a>. Contains public sector information licensed under the Open Government Licence v3.0.` : ''} <b>${esc(D.framework.guidance_notice || '')}</b></div>`;
+      const other = (D.versions || []).find(v => v.version !== D.framework_version);
+      const sw = document.getElementById('it-switch');
+      sw.textContent = other ? (D.archived ? 'Back to the current toolkit' : 'Show the 2019 toolkit and its answers (archived)') : '';
+      sw.dataset.version = other ? other.version : '';
+      document.getElementById('it-export').href = '/api/inspection-toolkit/export' + (D.archived ? '?version=' + encodeURIComponent(D.framework_version) : '');
+      el.innerHTML = (D.areas || []).map(a => `<details class="q-panel q-fold" data-area="${a.id}"><summary>${esc(a.title)}
+          ${a.self_evaluation && a.self_evaluation.grade_label ? `<span class="q-pill solid ok">Your view: ${esc(a.self_evaluation.grade_label)}</span>` : ''}
+          <span class="q-muted" style="font-weight:400">${a.criteria.length} ${D.archived ? 'criteria' : 'things inspectors gather evidence about'}</span></summary>
+        ${evidence(a.evidence)}${a.criteria.map(c => crit(c, D.archived)).join('')}</details>`).join('') || '<div class="q-panel"><p class="q-muted">Nothing here.</p></div>';
+    } catch (e) { el.innerHTML = `<div class="q-note bad">${esc((e && e.message) || 'Could not load the toolkit.')}</div>`; }
+  }
+  document.addEventListener('wren:ready', function(){
+    document.getElementById('it-areas').addEventListener('click', async e => {
+      const b = e.target.closest('.it-save'); if (!b) return;
+      const box = b.closest('[data-crit]');
+      try { await Wren.api('/api/inspection-toolkit/criteria/' + box.dataset.crit + '/answer', { method: 'PUT', body: { body: box.querySelector('.it-answer').value } }); Wren.toast('Saved', 'success'); }
+      catch (x) { Wren.toast((x && x.message) || 'Could not save', 'error'); }
+    });
+    document.getElementById('it-switch').addEventListener('click', e => { VERSION = D && D.archived ? null : e.target.dataset.version; load(); });
+    load();
+  });
+})();
+</script>
+</body></html>

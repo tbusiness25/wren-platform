@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- Task 715 (26 Dec 2026): Quality and inspection → Health and safety (/roost/inspection-ready.html#tab=safety). Opened on its own it
+     goes there; the tab loads it with ?embed=1. The records already had routes and tables (/api/fire-safety, /api/risk-assessments,
+     /api/coshh) but no office page. Tests and certificates: /api/premises-checks (27 Dec 2026). An empty record says it is empty: nothing here fills in a date, a name or a result. -->
+<script data-b685-guard>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1'){var s=location.search.replace(/^\?/,'');location.replace("/roost/inspection-ready.html"+(s?'?'+s:'')+"#tab=safety"+(location.hash.length>1?'&h='+encodeURIComponent(location.hash.slice(1)):''));}}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="wren-edition" content="admin">
+<title>Health and safety — Wren Admin</title>
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script>
+<link rel="stylesheet" href="/css/wren-shell-v2.css">
+<link rel="stylesheet" href="/css/wren-quality.css?v=b772">
+<style>
+.hs-t{width:100%;border-collapse:collapse;font-size:.88rem}
+.hs-t th{text-align:left;font-size:.76rem;color:var(--c-muted);padding:6px 10px 6px 0;border-bottom:1px solid var(--c-border)}
+.hs-t td{padding:10px 10px 10px 0;border-bottom:1px solid var(--c-border);vertical-align:top;color:var(--c-text)}
+.hs-t tr:last-child td{border-bottom:0}
+.hs-t small{display:block;color:var(--c-muted);font-size:.78rem;line-height:1.45}
+.hs-days{overflow-x:auto}
+.hs-days table{min-width:640px}
+.hs-bad{color:var(--c-danger);font-weight:700}.hs-warn{color:var(--c-warn);font-weight:700}.hs-ok{color:var(--c-ok);font-weight:700}
+@media (max-width:640px){
+  .hs-stack thead{display:none}
+  .hs-stack tr{display:block;border-bottom:1px solid var(--c-border);padding:8px 0}
+  .hs-stack tr:last-child{border-bottom:0}
+  .hs-stack td{display:flex;gap:10px;border:0;padding:4px 0}
+  .hs-stack td::before{content:attr(data-k);flex:0 0 92px;color:var(--c-muted);font-size:.78rem}
+}
+</style>
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js" defer></script>
+</head>
+<body>
+<div class="v2-page q-wrap">
+  <h1 class="page-title">🦺 Health and safety</h1>
+  <p class="q-sub">What was done, who did it, and when it is next due. Empty means nobody has recorded it yet.</p>
+  <div class="q-tabs" role="tablist" id="hs-tabs"></div>
+  <div id="hs-msg" role="status" aria-live="polite"></div>
+  <div id="hs-view"><div class="q-panel"><p class="q-muted">Loading…</p></div></div>
+</div>
+<script>
+const api = (u, o) => Wren.api(u, o);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+const errOf = e => (e && (e.message || e.error)) || 'Something went wrong.';
+const today = () => new Date().toLocaleDateString('en-CA');
+const d10 = s => !s ? null : String(s).length === 10 ? s : new Date(s).toLocaleDateString('en-CA');
+const uk = s => { const d = d10(s); return d ? new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; };
+const inDays = d => Math.round((new Date(d10(d) + 'T12:00:00') - new Date(today() + 'T12:00:00')) / 864e5);
+const say = (t, kind) => { $('hs-msg').innerHTML = t ? `<div class="q-note ${kind || ''}">${esc(t)}</div>` : ''; };
+const TABS = [['glance', 'At a glance'], ['fire', 'Fire'], ['tests', 'Tests and certificates'],['walks', 'Opening and closing'], ['risk', 'Risk assessments'], ['substances', 'Hazardous substances']];
+const words = s => { const t = String(s || '').replace(/_/g, ' '); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
+const count = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+let TAB = 'glance';
+
+/** The "next due" cell: words as well as a colour. */
+function due(date) {
+  if (!date) return '<span class="hs-warn">No date set</span>';
+  const n = inDays(date);
+  if (n < 0) return `<span class="hs-bad">${uk(date)}</span><small>${count(-n, 'day')} late</small>`;
+  if (n <= 30) return `<span class="hs-warn">${uk(date)}</span><small>${n === 0 ? 'today' : 'in ' + count(n, 'day')}</small>`;
+  return `<span class="hs-ok">${uk(date)}</span>`;
+}
+const soonest = (rows, key) => rows.map(r => d10(r[key])).filter(Boolean).sort()[0] || null;
+const td = (k, html) => `<td data-k="${esc(k)}"><div>${html}</div></td>`;
+const table = (heads, rows) => `<table class="hs-t hs-stack"><thead><tr>${heads.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => td(heads[i], c)).join('')}</tr>`).join('')}</tbody></table>`;
+const empty = t => `<p class="q-muted">${esc(t)}</p>`;
+
+async function glance() {
+  const [drills, kit, walks, risks, subs, tests] = await Promise.all([api('/api/fire-safety/drills'), api('/api/fire-safety/equipment'),
+    api('/api/risk-assessments/daily-checks?days=30'), api('/api/risk-assessments'), api('/api/coshh'), checksList()]);
+  const none = '<span class="hs-warn">Nothing recorded yet</span>';
+  const walk = t => { const w = walks.find(x => x.check_type === t); return w ? [`${uk(w.check_date)}<small>${esc(w.room || 'Whole nursery')}</small>`, esc(w.completed_by_name || 'Not recorded'), 'Every open day'] : [none + '<small>in the last 30 days</small>', '', 'Every open day']; };
+  const d = drills[0], live = risks.filter(r => r.status === 'approved');
+  const rows = [
+    ['fire', 'Fire drill', d ? uk(d.drill_date) : none, d ? esc(d.conducted_by_name || 'Not recorded') : '', d ? due(d.next_drill_due) : 'Every three months'],
+    ['fire', 'Extinguishers, alarms and lights', kit.length ? count(kit.length, 'item') + ' listed' : none, '', kit.length ? due(soonest(kit, 'next_service')) : ''],
+    ...tests.checks.map(c => ['tests', c.title, c.last ? uk(c.last.done_on) + (c.last.result === 'problem' ? '<small class="hs-bad">Problem found</small>' : '') : none, c.last ? esc(c.last.done_by || 'Not recorded') : '', c.last ? due(c.next_due) : esc(words(c.every))]),
+    ['walks', 'Opening checks', ...walk('opening')],
+    ['walks', 'Closing checks', ...walk('closing')],
+    ['risk', 'Risk assessments', risks.length ? `${live.length} approved<small>${risks.length - live.length} not approved yet</small>` : none, '', risks.length ? due(soonest(risks, 'review_date')) : ''],
+    ['substances', 'Hazardous substances', subs.length ? count(subs.length, 'substance') + ' listed' : none, '', subs.length ? due(soonest(subs, 'review_date')) : ''],
+  ];
+  $('hs-view').innerHTML = `<div class="q-panel">${table(['Record', 'Last done', 'Who', 'Next due'], rows.map(r => [`<button type="button" class="q-btn link" data-go="${r[0]}">${esc(r[1])}</button>`, r[2], r[3] || '—', r[4] || '—']))}</div>${tests.ready ? '' : tests.ready === false ? ON_PAPER : '<div class="q-panel"><p class="hs-bad">Tests and certificates could not be read. Open that tab to try again.</p></div>'}`;
+}
+const ON_PAPER = `<div class="q-panel"><h2>Kept on paper for now</h2>
+      <p>Weekly alarm test, monthly emergency light and extinguisher checks, portable appliance testing, fixed wiring, gas and boiler, and water (legionella). Wren has nowhere to record these yet, so have the paper copies ready for an inspector.</p></div>`;
+
+/* Alarm tests, appliance tests, certificates (27 Dec 2026). The list and where each interval comes from: src/content/health-safety/checks.json */
+const checksList = () => api('/api/premises-checks').catch(() => ({ ready: null, checks: [] }));
+const outcome = r => r.result === 'problem' ? '<span class="hs-bad">Problem found</span>' : '<span class="hs-ok">All well</span>';
+let TESTS = [], ITEM = null;
+async function tests() {
+  const t = await api('/api/premises-checks'); TESTS = t.checks;
+  if (!t.ready) { $('hs-view').innerHTML = ON_PAPER; return; }
+  $('hs-view').innerHTML = '<p class="q-muted">Write down only what was really done, with the date on the paper. The next date is worked out from how often it is usually done; if the certificate gives its own date, use that.</p>' +
+    [...new Set(TESTS.map(c => c.area))].map(a => `<div class="q-panel"><h2>${esc(a)}</h2>${table(['Check', 'Last done', 'Next due', ''], TESTS.filter(c => c.area === a).map(c => [
+      `<b>${esc(c.title)}</b><small>${esc(words(c.every))}, ${c.by_us ? 'done by staff' : 'done by somebody from outside'}</small><details><summary class="q-muted" style="cursor:pointer;padding:12px 0">Why, and how often</summary>${c.how ? `<small>${esc(c.how)}</small>` : ''}<small>${esc(c.basis)} <a href="${esc(c.source)}" target="_blank" rel="noopener">Where this comes from</a></small></details>`,
+      c.last ? `${uk(c.last.done_on)}<small>${esc(c.last.done_by || 'Not recorded')}</small><small>${outcome(c.last)}</small>${c.last.notes ? `<small>${esc(c.last.notes)}</small>` : ''}` : '<span class="hs-warn">Nothing recorded yet</span>',
+      c.last ? due(c.next_due) : '—',
+      `<button type="button" class="q-btn" data-do="test-add" data-id="${esc(c.key)}" aria-label="Record: ${esc(c.title)}">Record</button>${c.last ? ` <button type="button" class="q-btn link" data-do="test-open" data-id="${esc(c.key)}" aria-label="All records: ${esc(c.title)}">All records</button>` : ''}`]))}</div>`).join('');
+}
+async function testOne(key) {
+  const [t, rows] = await Promise.all([api('/api/premises-checks'), api('/api/premises-checks/' + key)]); TESTS = t.checks;
+  const c = TESTS.find(x => x.key === key);
+  $('hs-view').innerHTML = `<div class="q-panel"><button type="button" class="q-btn link" data-go="tests">Back to the list</button><div class="q-row" style="justify-content:space-between"><h2>${esc(c.title)}</h2><button type="button" class="q-btn primary" data-do="test-add" data-id="${esc(key)}">Record</button></div>
+    ${rows.length ? table(['Done on', 'Who', 'Result', 'Written down by', ''], rows.map(r => [r.voided_at ? `<s>${uk(r.done_on)}</s>` : uk(r.done_on), esc(r.done_by || 'Not recorded'),
+      r.voided_at ? `Crossed out ${uk(r.voided_at)}<small>${esc(r.voided_why)}</small>` : outcome(r) + (r.notes ? `<small>${esc(r.notes)}</small>` : ''), `${esc(r.recorded_by_name || 'Not recorded')}<small>${uk(r.created_at)}</small>`,
+      r.voided_at ? '' : `<button type="button" class="q-btn link" data-do="test-wrong" data-id="${r.id}">This is wrong</button>`])) : empty('Nothing recorded yet.')}</div>`;
+}
+
+const secs = n => n == null ? 'Not timed' : n < 60 ? `${n} seconds` : `${Math.floor(n / 60)} min ${n % 60} s`;
+async function fire() {
+  const [drills, kit] = await Promise.all([api('/api/fire-safety/drills'), api('/api/fire-safety/equipment')]);
+  $('hs-view').innerHTML = `<div class="q-panel"><div class="q-row" style="justify-content:space-between"><h2>Fire drills</h2><button type="button" class="q-btn primary" data-do="drill">Record a drill</button></div>
+      ${drills.length ? table(['Date', 'How it went', 'Recorded by', 'Next due', 'Signed off'], drills.map((d, i) => [
+        `${uk(d.drill_date)}<small>${esc(String(d.drill_time || '').slice(0, 5))}</small>`,
+        `${d.all_accounted ? 'Everyone accounted for' : '<span class="hs-bad">Not everyone accounted for</span>'}<small>${esc(secs(d.evacuation_time_seconds))}${d.children_count != null ? ` · ${count(d.children_count, 'child', 'children')}` : ''}${d.staff_count != null ? ` · ${d.staff_count} staff` : ''}</small>${d.issues_raised ? `<small>Went wrong: ${esc(d.issues_raised)}</small>` : ''}${d.action_taken ? `<small>Done about it: ${esc(d.action_taken)}</small>` : ''}`,
+        esc(d.conducted_by_name || 'Not recorded'), i === 0 ? due(d.next_drill_due) : '—',
+        d.signed_off_at ? `${esc(d.signed_off_by_name || '')}<small>${uk(d.signed_off_at)}</small>` : `<button type="button" class="q-btn" data-do="signoff" data-id="${d.id}">Sign off</button>`]))
+      : empty('No fire drill has been recorded in Wren yet. If there are paper records, copy them in with the dates written on them.')}</div>
+    <div class="q-panel"><div class="q-row" style="justify-content:space-between"><h2>Extinguishers, alarms and lights</h2><button type="button" class="q-btn" data-do="kit">Add an item</button></div>
+      ${kit.length ? table(['Item', 'Where', 'Last serviced', 'Next service', 'State'], kit.map(e => [esc(words(e.equipment_type)), esc(e.location), e.last_serviced ? `${uk(e.last_serviced)}<small>${esc(e.service_company || '')}</small>` : 'Not recorded', due(e.next_service),
+        `${e.status === 'ok' ? 'In service' : `<span class="hs-bad">${esc(words(e.status))}</span>`} <button type="button" class="q-btn link" data-do="kit" data-id="${e.id}">Change</button>`]))
+      : empty('Nothing listed yet.')}</div>`;
+  FIRE = { drills, kit };
+}
+let FIRE = { drills: [], kit: [] }, RISK = null;
+
+async function walks() {
+  const [cfg, rows] = await Promise.all([api('/api/risk-assessments/daily-checks/config'), api('/api/risk-assessments/daily-checks?days=30')]);
+  const rooms = Object.keys((cfg.opening && cfg.opening.rooms) || {});
+  const days = []; for (let i = 0; days.length < 15 && i < 30; i++) { const d = new Date(); d.setDate(d.getDate() - i); if (d.getDay() % 6) days.push(d.toLocaleDateString('en-CA')); }
+  const cell = (day, room, type) => {
+    const w = rows.find(r => d10(r.check_date) === day && r.room === room && r.check_type === type);
+    if (!w) return '<span class="q-muted">Nothing recorded</span>';
+    const bad = (w.items || []).filter(x => x && x.ok === false);
+    return `${bad.length ? `<span class="hs-bad">${bad.length} to fix</span><small>${bad.map(b => esc(b.label || b.key)).join('; ')}</small>` : '<span class="hs-ok">All clear</span>'}<small>${esc(w.completed_by_name || 'Not recorded')}, ${new Date(w.created_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</small>${w.concerns ? `<small>${esc(w.concerns)}</small>` : ''}`;
+  };
+  $('hs-view').innerHTML = `<div class="q-panel"><h2>The last three weeks</h2>
+    <p class="q-muted">Staff do these on the tablet, in Safety checks. Weekends are left out. A day the nursery was closed also shows as nothing recorded.</p>
+    ${['opening', 'closing'].map(t => `<h3>${t === 'opening' ? 'Opening' : 'Closing'}</h3><div class="hs-days"><table class="hs-t"><thead><tr><th>Day</th>${rooms.map(r => `<th>${esc(r)}</th>`).join('')}</tr></thead><tbody>
+      ${days.map(d => `<tr><td>${uk(d)}</td>${rooms.map(r => `<td>${cell(d, r, t)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`).join('')}</div>`;
+}
+
+const STATE = { draft: 'Draft', submitted: 'Waiting for a manager', reviewed: 'Reviewed, not approved', approved: 'Approved' };
+async function risk() {
+  const rows = await api('/api/risk-assessments');
+  $('hs-view').innerHTML = `<div class="q-panel"><div class="q-row" style="justify-content:space-between"><h2>Risk assessments</h2><button type="button" class="q-btn primary" data-do="risk-new">Start one</button></div>
+    <p class="q-muted">The early years framework asks for the parts of the building and garden that need checking, when and by whom, and how each risk is removed or kept small.</p>
+    ${rows.length ? table(['Assessment', 'State', 'Written by', 'Review by'], rows.map(r => [`<button type="button" class="q-btn link" data-do="risk-open" data-id="${r.id}">${esc(r.title)}</button><small>${count(Number(r.hazard_count), 'hazard')}</small>`,
+      `${esc(STATE[r.status] || words(r.status))}${r.approved_at ? `<small>${esc(r.approved_by_name || '')} ${uk(r.approved_at)}</small>` : ''}`, `${esc(r.created_by_name || 'Not recorded')}<small>${uk(r.assessment_date || r.created_at)}</small>`, due(r.review_date)]))
+    : empty('No risk assessment is in Wren yet.')}</div>`;
+}
+async function riskOne(id) {
+  const [r, seen] = await Promise.all([api('/api/risk-assessments/' + id), api('/api/premises-checks/reviews/' + id).catch(() => null)]); RISK = r;
+  $('hs-view').innerHTML = `<div class="q-panel"><button type="button" class="q-btn link" data-go="risk">Back to the list</button>
+    <h2>${esc(r.title)}</h2><p>${esc(STATE[r.status] || words(r.status))}. Review by: ${r.review_date ? uk(r.review_date) : 'no date set'}. ${r.location ? 'Where: ' + esc(r.location) + '.' : ''}</p>
+    ${r.notes ? `<p class="q-quote" style="white-space:pre-wrap">${esc(r.notes)}</p>` : ''}
+    <div class="q-row"><button type="button" class="q-btn" data-do="risk-edit">Change the details</button><button type="button" class="q-btn" data-do="risk-review">Record a review</button>
+      ${r.status === 'approved' ? '' : '<button type="button" class="q-btn primary" data-do="risk-approve">Approve</button>'}</div></div>
+    <div class="q-panel"><div class="q-row" style="justify-content:space-between"><h2>Hazards</h2><button type="button" class="q-btn" data-do="hazard">Add a hazard</button></div>
+    ${r.hazards.length ? table(['Hazard', 'Who could be hurt', 'What we do about it', 'Risk left', ''], r.hazards.map(h => [esc(h.hazard), esc(h.who_at_risk || 'Not filled in'), h.existing_controls ? esc(h.existing_controls) + (h.additional_controls ? `<small>Still to do: ${esc(h.additional_controls)}${h.responsible_person ? ' (' + esc(h.responsible_person) + ')' : ''}</small>` : '') : '<span class="hs-warn">Not filled in</span>', esc(words(h.residual_risk)), `<button type="button" class="q-btn link" data-do="hazard" data-id="${h.id}">Change</button>`]))
+    : empty('No hazards added yet.')}</div>${seen ? `<div class="q-panel"><h2>Looked at again</h2>${seen.length ? table(['Date', 'Who', 'What they found'], seen.map(v => [uk(v.reviewed_on), esc(v.reviewed_by_name || 'Not recorded'), `${v.outcome === 'changed' ? 'Something was changed' : 'Nothing had to change'}<small style="white-space:pre-wrap">${esc(v.notes)}</small>`])) : empty('Nobody has recorded a review yet.')}</div>` : ''}`;
+}
+
+let SUBS = [];
+async function substances() {
+  SUBS = await api('/api/coshh');
+  $('hs-view').innerHTML = `<div class="q-panel"><div class="q-row" style="justify-content:space-between"><h2>Hazardous substances</h2><button type="button" class="q-btn primary" data-do="sub">Add a substance</button></div>
+    ${SUBS.length ? table(['Substance', 'Kept where', 'If something goes wrong', 'Review by', ''], SUBS.map(s => [`${esc(s.substance_name)}<small>${esc(s.trade_name || '')}</small>`, esc(s.storage_location || 'Not filled in'), esc(s.first_aid_response || 'Not filled in'), `${due(s.review_date)}${s.reviewed_by_name ? `<small>last reviewed by ${esc(s.reviewed_by_name)}</small>` : ''}`,
+      `<button type="button" class="q-btn link" data-do="sub" data-id="${s.id}">Change</button>`])) : empty('Nothing listed yet. Start with the cleaning cupboard.')}</div>`;
+}
+
+/* ── one form for everything: fields in, a body out ──────────────────────────────────────────────────── */
+function form(title, fields, save, go) {
+  const box = document.createElement('div');
+  box.innerHTML = fields.map(f => `<label class="q-label" for="hs-${f.k}">${esc(f.l)}${f.must ? ' (needed)' : ''}</label>` + (
+    f.o ? `<select class="q-in" id="hs-${f.k}">${f.o.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(f.v == null ? '' : f.v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`
+    : f.t === 'long' ? `<textarea class="q-in" id="hs-${f.k}">${esc(f.v)}</textarea>`
+    : `<input class="q-in" id="hs-${f.k}" type="${f.t || 'text'}" value="${esc(f.v)}" ${f.t === 'number' ? 'min="0" step="1" inputmode="numeric"' : ''} ${f.max ? `max="${f.max}"` : ''}>`)).join('') + '<p class="hs-bad" id="hs-err" role="alert" style="margin-top:10px"></p>';
+  const shut = () => { const x = document.querySelector('.wren-modal-overlay .modal-close'); if (x) x.click(); };
+  Wren.modal(esc(title), box, [{ label: 'Cancel', class: 'btn-ghost' }, { label: go || 'Save', class: 'btn-primary', close: false, action: async () => {
+    const out = {}; $('hs-err').textContent = '';
+    for (const f of fields) {
+      const v = $('hs-' + f.k).value.trim();
+      if (f.must && !v) { $('hs-err').textContent = `Fill in “${f.l}” first.`; $('hs-' + f.k).focus(); return; }
+      if (f.max && v && v > f.max) { $('hs-err').textContent = `“${f.l}” cannot be in the future.`; return; }
+      out[f.k] = v === '' ? null : f.t === 'number' ? Number(v) : v;
+    }
+    try { await save(out); } catch (e) { $('hs-err').textContent = errOf(e); return; }
+    shut(); await show(); say('Saved.');
+  } }]);
+}
+const post = (u, body) => api(u, { method: 'POST', body: body || {} }), put = (u, body) => api(u, { method: 'PUT', body });
+
+const DO = {
+  drill: () => form('Record a fire drill', [
+    { k: 'drill_date', l: 'Date of the drill', t: 'date', must: true, max: today() }, { k: 'drill_time', l: 'Time it started', t: 'time', must: true },
+    { k: 'all_accounted', l: 'Was everyone accounted for?', must: true, o: [['', 'Choose…'], ['yes', 'Yes'], ['no', 'No']] },
+    { k: 'mins', l: 'Minutes to get everyone out', t: 'number' }, { k: 'secs', l: 'and seconds', t: 'number' },
+    { k: 'children_count', l: 'Children in the building', t: 'number' }, { k: 'staff_count', l: 'Staff in the building', t: 'number' },
+    { k: 'issues_raised', l: 'What went wrong, if anything', t: 'long' }, { k: 'action_taken', l: 'What was done about it', t: 'long' }], b => {
+    const timed = b.mins != null || b.secs != null;
+    return post('/api/fire-safety/drills', { drill_date: b.drill_date, drill_time: b.drill_time, all_accounted: b.all_accounted === 'yes', evacuation_time_seconds: timed ? (b.mins || 0) * 60 + (b.secs || 0) : null,
+      children_count: b.children_count, staff_count: b.staff_count, issues_raised: b.issues_raised, action_taken: b.action_taken });
+  }),
+  signoff: async id => { await post(`/api/fire-safety/drills/${id}/signoff`); await show(); say('Signed off.'); },
+  kit: id => { const e = FIRE.kit.find(x => x.id === Number(id)) || {};
+    form(id ? 'Change this item' : 'Add an item', [
+      { k: 'equipment_type', l: 'What is it', must: true, v: e.equipment_type, o: [['', 'Choose…'], ['extinguisher', 'Extinguisher'], ['alarm_panel', 'Alarm panel'], ['smoke_detector', 'Smoke detector'], ['heat_detector', 'Heat detector'], ['emergency_light', 'Emergency light'], ['fire_door', 'Fire door']] },
+      { k: 'location', l: 'Where it is', must: true, v: e.location }, { k: 'last_serviced', l: 'Last serviced', t: 'date', v: d10(e.last_serviced), max: today() }, { k: 'next_service', l: 'Next service', t: 'date', v: d10(e.next_service) },
+      { k: 'service_company', l: 'Who serviced it', v: e.service_company }, { k: 'status', l: 'State', must: true, v: e.status || '', o: [['', 'Choose…'], ['ok', 'In service'], ['needs_attention', 'Needs attention'], ['out_of_service', 'Out of service']] },
+      { k: 'notes', l: 'Notes', t: 'long', v: e.notes }], b => id ? put('/api/fire-safety/equipment/' + id, b) : post('/api/fire-safety/equipment', b)); },
+  'risk-new': async () => { const t = await api('/api/risk-assessments/templates');
+    form('Start a risk assessment', [{ k: 'title', l: 'What it is about', must: true }, { k: 'template_id', l: 'Start from', o: [['', 'A blank one'], ...t.map(x => [x.id, x.name])] }, { k: 'location', l: 'Where' },
+      { k: 'assessment_date', l: 'Date it was done', t: 'date', max: today() }, { k: 'review_date', l: 'Look at it again by', t: 'date' }], async b => { const r = await post('/api/risk-assessments', b); OPEN = r.id; }); },
+  'risk-open': async id => { OPEN = Number(id); await show(); },
+  'risk-edit': () => form('Change the details', [{ k: 'title', l: 'What it is about', must: true, v: RISK.title }, { k: 'location', l: 'Where', v: RISK.location }, { k: 'assessment_date', l: 'Date it was done', t: 'date', v: d10(RISK.assessment_date), max: today() },
+    { k: 'review_date', l: 'Look at it again by', t: 'date', v: d10(RISK.review_date) }], b => put('/api/risk-assessments/' + RISK.id, b)),
+  'test-add': key => { const c = TESTS.find(x => x.key === key);
+    form('Record: ' + c.title, [{ k: 'done_on', l: 'Day it was done', t: 'date', must: true, max: today() }, { k: 'done_by', l: c.by_us ? 'Who did it' : 'Who did it (the person or company)', must: true },
+      { k: 'result', l: 'Was all well?', must: true, o: [['', 'Choose…'], ['ok', 'Yes, all well'], ['problem', 'No, there was a problem']] }, { k: 'notes', l: 'Notes, and anything that was wrong', t: 'long' }, { k: 'next_due', l: 'Next date, if the certificate gives one', t: 'date' }],
+      b => post('/api/premises-checks/' + key, b)); },
+  'test-open': async key => { ITEM = key; await show(); },
+  'test-wrong': id => form('Cross this out', [{ k: 'why', l: 'Why is it wrong?', must: true }], b => post(`/api/premises-checks/record/${id}/cross-out`, b), 'Cross it out'),
+  'risk-review': () => form('Record a review', [{ k: 'outcome', l: 'Did anything have to change?', must: true, o: [['', 'Choose…'], ['no_change', 'No, it is still right'], ['changed', 'Yes, something was changed']] }, { k: 'notes', l: 'What you looked at and what changed', t: 'long', must: true }], async b => {
+    await post(`/api/risk-assessments/${RISK.id}/review`, { notes: b.notes });
+    await post('/api/premises-checks/reviews/' + RISK.id, b).catch(e => { if (!e || e.ready !== false) throw e; }); }),
+  'risk-approve': () => form('Approve this assessment', [{ k: 'sure', l: 'I have read every hazard and what we do about it', must: true, o: [['', 'Choose…'], ['yes', 'Yes, approve it']] }], () => post(`/api/risk-assessments/${RISK.id}/approve`), 'Approve'),
+  hazard: id => { const h = RISK.hazards.find(x => x.id === Number(id)) || {};
+    form(id ? 'Change this hazard' : 'Add a hazard', [{ k: 'hazard', l: 'What could hurt somebody', must: true, v: h.hazard }, { k: 'who_at_risk', l: 'Who could be hurt', v: h.who_at_risk }, { k: 'existing_controls', l: 'What we do about it', t: 'long', v: h.existing_controls },
+      { k: 'residual_risk', l: 'Risk left after that', must: true, v: id ? h.residual_risk : '', o: [['', 'Choose…'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']] }, { k: 'additional_controls', l: 'Still to do', t: 'long', v: h.additional_controls }, { k: 'responsible_person', l: 'Who will do it', v: h.responsible_person }],
+      b => id ? put(`/api/risk-assessments/${RISK.id}/hazards/${id}`, b) : post(`/api/risk-assessments/${RISK.id}/hazards`, b)); },
+  sub: id => { const s = SUBS.find(x => x.id === Number(id)) || {};
+    form(id ? 'Change this substance' : 'Add a substance', [{ k: 'substance_name', l: 'Substance', must: true, v: s.substance_name }, { k: 'trade_name', l: 'Name on the bottle', v: s.trade_name },
+      { k: 'category', l: 'Kind', v: s.category, o: [['', 'Choose…'], ['cleaning', 'Cleaning'], ['art', 'Art materials'], ['kitchen', 'Kitchen'], ['maintenance', 'Maintenance'], ['garden', 'Garden'], ['other', 'Other']] },
+      { k: 'storage_location', l: 'Kept where', v: s.storage_location }, { k: 'first_aid_response', l: 'If swallowed, splashed or breathed in', t: 'long', v: s.first_aid_response }, { k: 'sds_url', l: 'Link to the safety sheet', v: s.sds_url }, { k: 'review_date', l: 'Look at it again by', t: 'date', v: d10(s.review_date) }],
+      b => id ? put('/api/coshh/' + id, b) : post('/api/coshh', b)); },
+};
+let OPEN = null;
+
+async function show() {
+  say('');
+  $('hs-tabs').innerHTML = TABS.map(([k, l]) => `<button class="q-tab" role="tab" type="button" data-go="${k}" aria-selected="${k === TAB}">${esc(l)}</button>`).join('');
+  try { await (TAB === 'risk' && OPEN ? riskOne(OPEN) : TAB === 'tests' && ITEM ? testOne(ITEM) : { glance, fire, tests, walks, risk, substances }[TAB]()); }
+  catch (e) { $('hs-view').innerHTML = `<div class="q-panel"><p class="hs-bad">These records could not be read: ${esc(errOf(e))}</p><button type="button" class="q-btn" data-go="${TAB}">Try again</button></div>`; }
+}
+document.addEventListener('click', async e => {
+  const go = e.target.closest('[data-go]'), act = e.target.closest('[data-do]');
+  if (go) { TAB = go.dataset.go; OPEN = ITEM = null; history.replaceState(null, '', location.pathname + location.search + '#' + TAB); await show(); }
+  else if (act && DO[act.dataset.do]) { act.disabled = true; try { await DO[act.dataset.do](act.dataset.id); } catch (x) { say(errOf(x), 'bad'); } finally { act.disabled = false; } }
+});
+document.addEventListener('wren:ready', () => { const h = location.hash.slice(1); if (TABS.some(t => t[0] === h)) TAB = h; show(); });
+</script>
+</body>
+</html>

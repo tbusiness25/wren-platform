@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- b685 (2026-12-01) — this page now lives in Tasks → Routines → Rhythm (/roost/tasks.html#tab=routines/rhythm).
+     Opened on its own (an old link or bookmark) it goes there, keeping its query and #hash;
+     the tab loads it with ?embed=1 and it runs unchanged. Last standalone version: this file's .bak-b685-20261201 copy. -->
+<script data-b685-guard>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1'){var s=location.search.replace(/^\?/,'');location.replace("/roost/tasks.html"+(s?'?'+s:'')+"#tab=routines/rhythm"+(location.hash.length>1?'&h='+encodeURIComponent(location.hash.slice(1)):''));}}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="wren-edition" content="admin">
+<title>Rhythm — Wren Admin</title>
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script>
+<link rel="stylesheet" href="/css/wren-shell-v2.css">
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<!-- before the shell: wren:ready fires from inside the shell's own script -->
+<script src="/js/wren-ahead.js?v=ins1224" defer></script>
+<script src="/js/wren-shell-v2.js" defer></script>
+<!-- b669 (28 Nov 2026) — the management rhythm. "Some weeks are busy, others are very short. I'd rather steadiness."
+     Reads /api/rhythm (managers only): eight weeks of planned minutes per person, the moves Wren suggests (nothing
+     moves until Accept is clicked), and the year view of every recurring job (edit, add, retire).
+     This page sends nothing to anybody. Theme tokens only. -->
+<style>
+  .rh-wrap { max-width: 980px; margin: 0 auto; padding: 18px 16px 80px; }
+  .rh-wrap h1 { font-size: 1.45rem; margin: 0 0 4px; color: var(--c-text); }
+  .rh-wrap h2 { font-size: 1.08rem; margin: 30px 0 4px; color: var(--c-text); }
+  .rh-lead { margin: 0 0 14px; color: var(--c-text-muted); font-size: .93rem; line-height: 1.45; }
+  .rh-banner { border: 1px solid var(--c-border); border-left: 4px solid var(--c-amber); background: var(--c-surface); color: var(--c-text); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; font-size: .9rem; line-height: 1.45; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; }
+  .rh-card { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 14px; margin-bottom: 12px; padding: 14px 16px; }
+  .rh-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 10px; }
+  .rh-who b { font-size: 1.02rem; color: var(--c-text); }
+  .rh-who span { color: var(--c-text-muted); font-size: .86rem; }
+  .rh-bars { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; align-items: end; }
+  .rh-col { display: flex; flex-direction: column; align-items: stretch; gap: 4px; background: transparent; border: 0; padding: 0; font: inherit; color: var(--c-text); cursor: pointer; min-width: 0; }
+  .rh-col:focus-visible { outline: 2px solid var(--c-blue); outline-offset: 2px; border-radius: 6px; }
+  .rh-min { font-size: .78rem; text-align: center; color: var(--c-text); white-space: nowrap; overflow: hidden; }
+  .rh-track { position: relative; height: 96px; border-bottom: 2px solid var(--c-border); display: flex; flex-direction: column; justify-content: flex-end; }
+  .rh-limit { position: absolute; left: -3px; right: -3px; border-top: 1px dashed var(--c-text-muted); pointer-events: none; }
+  .rh-bar { border-radius: 6px 6px 0 0; background: var(--c-blue); min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+  .rh-bar i { display: block; }
+  .rh-bar .done { background: var(--c-green); }
+  .rh-bar .soon { background: var(--c-surface); opacity: .55; }
+  .rh-col[data-over="1"] .rh-bar { background: var(--c-amber); }
+  .rh-col[aria-pressed="true"] .rh-track { border-bottom-color: var(--c-blue); }
+  .rh-wk { font-size: .74rem; text-align: center; color: var(--c-text-muted); white-space: nowrap; overflow: hidden; }
+  .rh-col[data-over="1"] .rh-wk { color: var(--c-text); font-weight: 700; }
+  .rh-key { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--c-text-muted); font-size: .8rem; margin-top: 10px; }
+  .rh-key i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; border: 1px solid var(--c-border); }
+  .rh-week { border-top: 1px solid var(--c-border); margin-top: 12px; padding-top: 10px; }
+  .rh-week h3 { font-size: .9rem; margin: 0 0 6px; color: var(--c-text); }
+  .rh-items { list-style: none; margin: 0; padding: 0; font-size: .9rem; color: var(--c-text); }
+  .rh-items li { display: grid; grid-template-columns: 70px 1fr auto; gap: 8px; padding: 5px 0; border-top: 1px solid var(--c-border); align-items: baseline; }
+  .rh-items li:first-child { border-top: 0; }
+  .rh-items .d, .rh-items .m { color: var(--c-text-muted); font-size: .84rem; white-space: nowrap; }
+  .rh-items a { color: var(--c-blue); }
+  .rh-chip { display: inline-block; border: 1px solid var(--c-border); border-radius: 999px; padding: 1px 8px; font-size: .74rem; color: var(--c-text-muted); margin-left: 4px; white-space: nowrap; }
+  .rh-chip.warn { border-color: var(--c-amber); color: var(--c-text); }
+  .rh-sug { display: grid; grid-template-columns: 1fr auto; gap: 8px 14px; align-items: center; padding: 11px 0; border-top: 1px solid var(--c-border); color: var(--c-text); font-size: .93rem; line-height: 1.4; }
+  .rh-sug:first-child { border-top: 0; }
+  .rh-sug small { display: block; color: var(--c-text-muted); font-size: .84rem; margin-top: 2px; }
+  .rh-btn { border: 1px solid var(--c-border); background: transparent; color: var(--c-text); border-radius: 10px; padding: 9px 14px; font-size: .9rem; cursor: pointer; font-family: inherit; white-space: nowrap; }
+  .rh-btn:hover { border-color: var(--c-blue); }
+  .rh-btn.primary { background: var(--c-blue); border-color: var(--c-blue); color: var(--c-on-accent, var(--c-surface)); font-weight: 600; }
+  .rh-btn.small { padding: 5px 10px; font-size: .82rem; border-radius: 8px; }
+  .rh-btn[disabled] { opacity: .5; cursor: not-allowed; }
+  .rh-empty { padding: 22px; text-align: center; color: var(--c-text-muted); border: 1px dashed var(--c-border); border-radius: 14px; font-size: .92rem; }
+  .rh-msg { position: sticky; bottom: 12px; margin-top: 14px; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 10px; padding: 10px 14px; color: var(--c-text); font-size: .9rem; }
+  .rh-pre { white-space: pre-wrap; font: inherit; font-size: .9rem; color: var(--c-text); margin: 8px 0 0; line-height: 1.5; }
+  .rh-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 0; }
+  /* the year view (part 5) */
+  .rh-grp { font-size: .78rem; letter-spacing: .05em; text-transform: uppercase; color: var(--c-text-muted); margin: 20px 0 8px; }
+  .rh-job { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: start; padding: 11px 0; border-top: 1px solid var(--c-border); color: var(--c-text); }
+  .rh-job:first-child { border-top: 0; }
+  .rh-job .t { font-weight: 600; font-size: .95rem; line-height: 1.35; }
+  .rh-job .w { color: var(--c-text-muted); font-size: .86rem; margin-top: 2px; line-height: 1.4; }
+  .rh-job[data-retired="1"] .t { text-decoration: line-through; color: var(--c-text-muted); }
+  .rh-job .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .rh-form { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 12px; border: 1px solid var(--c-border); border-radius: 12px; padding: 12px; margin-top: 8px; }
+  .rh-form label { display: block; font-size: .8rem; color: var(--c-text-muted); }
+  .rh-form label.wide { grid-column: 1 / -1; }
+  .rh-form input[type="text"], .rh-form input[type="number"], .rh-form input[type="date"], .rh-form select, .rh-form textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 3px; padding: 8px 9px; border: 1px solid var(--c-border); border-radius: 8px; background: var(--c-surface); color: var(--c-text); font: inherit; font-size: .9rem; }
+  .rh-form .ticks { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; color: var(--c-text); font-size: .88rem; }
+  .rh-form .ticks label { display: inline-flex; gap: 6px; align-items: center; color: var(--c-text); font-size: .88rem; }
+  .rh-form .ticks input { width: 18px; height: 18px; accent-color: var(--c-blue); }
+  .rh-form .months label { min-width: 52px; }
+  .rh-form .foot { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .rh-roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 12px; }
+  .rh-roles label { font-size: .8rem; color: var(--c-text-muted); }
+  .rh-roles select { display: block; width: 100%; margin-top: 3px; padding: 8px 9px; border: 1px solid var(--c-border); border-radius: 8px; background: var(--c-surface); color: var(--c-text); font: inherit; font-size: .9rem; }
+  @media (max-width: 560px) {
+    .rh-bars { gap: 3px; } .rh-min { font-size: .66rem; } .rh-wk { font-size: .62rem; }
+    .rh-sug { grid-template-columns: 1fr; } .rh-items li { grid-template-columns: 58px 1fr auto; }
+  }
+</style>
+<link rel="stylesheet" href="/css/wren-ahead.css?v=ins1224">
+<script>document.addEventListener('wren:ready', function () { if (window.WrenAhead) WrenAhead.mount(document.getElementById('rh-ahead')); });</script>
+</head>
+<body>
+<main class="rh-wrap" id="rh">
+  <h1>🗓️ Rhythm</h1>
+  <p class="rh-lead">Every repeating management job in the year, spread so that no week is too full and none is empty. Wren makes each job a task six weeks ahead. Where a week is too full it suggests moving a job earlier. Nothing moves until you accept it.</p>
+  <div id="rh-banners"></div>
+
+  <!-- 24 Dec 2026 (insight) — Ahead: what is coming and what to prepare. /js/wren-ahead.js, off by default. -->
+  <section id="ahead"><h2>What is coming</h2><div id="rh-ahead"></div></section>
+
+  <h2>The next eight weeks</h2>
+  <p class="rh-lead">Planned minutes a week for each person. A week is too full when it is more than 30% over that person's average (and at least half an hour over). Tap a week to see its jobs.</p>
+  <div id="rh-plan"><div class="rh-empty">Loading…</div></div>
+
+  <h2>Suggested moves</h2>
+  <div class="rh-card" id="rh-sugs"><div class="rh-empty">Loading…</div></div>
+  <div id="rh-moved"></div>
+
+  <h2>the owner's Monday message</h2>
+  <div class="rh-card">
+    <p class="rh-lead" style="margin:0">On Monday at 07:30 the owner gets one message with the week's plan: counts and job titles, never a child's name. This is how it would read today. Looking at it here sends nothing.</p>
+    <div class="rh-tools"><button class="rh-btn small" type="button" id="rh-week-btn">Show the message</button></div>
+    <pre class="rh-pre" id="rh-week" hidden></pre>
+  </div>
+
+  <h2>The year</h2>
+  <p class="rh-lead">Every repeating job, with when it falls, who does it and how long it takes. Change the date, the person or the effort, add a job, or retire one. Retiring keeps the job and everything already done.</p>
+  <div class="rh-card">
+    <div class="rh-who"><b>Who holds each role</b><span>a job given to a role goes to this person</span></div>
+    <div class="rh-roles" id="rh-roles"></div>
+  </div>
+  <div class="rh-tools" style="margin:0 0 10px"><button class="rh-btn primary" type="button" data-job="new">Add a job</button></div>
+  <div id="rh-new"></div>
+  <div id="rh-jobs"><div class="rh-empty">Loading…</div></div>
+
+  <div class="rh-msg" id="rh-msg" role="status" aria-live="polite" hidden></div>
+</main>
+<script>
+(function () {
+  var API = '/api/rhythm';
+  var state = { plan: null, open: {}, jobs: null, meta: null, edit: null };
+  var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'], DAY = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+  function dt(ymd) { var a = String(ymd).slice(0, 10).split('-'); return new Date(Date.UTC(+a[0], +a[1] - 1, +a[2])); }
+  function day(ymd) { if (!ymd) return ''; var d = dt(ymd); return DAY[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + MON[d.getUTCMonth()]; }
+  function short(ymd) { var d = dt(ymd); return d.getUTCDate() + ' ' + MON[d.getUTCMonth()]; }
+  function hm(m) { m = Math.round(m || 0); return m >= 60 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) : '') : m + ' min'; }
+  function say(text, bad) { var m = document.getElementById('rh-msg'); m.textContent = text; m.hidden = false; m.style.borderColor = bad ? 'var(--c-red)' : 'var(--c-border)'; clearTimeout(say.t); say.t = setTimeout(function () { m.hidden = true; }, 7000); }
+  function errText(e) { return (e && (e.error || e.message)) || 'Something went wrong. Nothing was changed.'; }
+  function api(path, method, body) { return window.Wren.api(API + path, method ? { method: method, body: body || {} } : undefined); }
+
+  function banners(p) {
+    var h = '';
+    if (!p.enabled) h += '<div class="rh-banner"><span>The rhythm is switched off, so Wren is not making these tasks by itself each morning, and the Monday message is not sent.</span><button class="rh-btn small" type="button" data-act="enable">Switch it on</button></div>';
+    if (p.unfilled_roles && p.unfilled_roles.length) h += '<div class="rh-banner"><span>Nobody is set for: ' + esc(p.unfilled_roles.join(', ')) + '. Their jobs go to the owner until you choose a person (in "The year", below).</span></div>';
+    document.getElementById('rh-banners').innerHTML = h;
+  }
+
+  function renderPlan() {
+    var p = state.plan, box = document.getElementById('rh-plan');
+    if (!p.owners.length) { box.innerHTML = '<div class="rh-empty">No rhythm tasks yet. <button class="rh-btn small" type="button" data-act="generate">Make the next six weeks now</button></div>'; return; }
+    box.innerHTML = p.owners.map(function (o) {
+      var max = Math.max.apply(null, o.weeks.map(function (w) { return w.minutes; }).concat([o.limit, 1]));
+      var openKey = state.open[o.staff_id];
+      var cols = o.weeks.map(function (w, i) {
+        var pct = Math.round(w.minutes / max * 100);
+        var done = w.minutes ? Math.round(w.done_minutes / w.minutes * 100) : 0, soon = w.minutes ? Math.round(w.projected_minutes / w.minutes * 100) : 0;
+        return '<button type="button" class="rh-col" data-week="' + o.staff_id + ':' + i + '" data-over="' + (w.over ? 1 : 0) + '" aria-pressed="' + (openKey === i) + '" aria-label="Week of ' + esc(short(w.start)) + ': ' + esc(hm(w.minutes)) + (w.over ? ', too full' : '') + '">'
+          + '<span class="rh-min">' + (w.minutes ? esc(hm(w.minutes)) : '–') + '</span>'
+          + '<span class="rh-track"><span class="rh-limit" style="bottom:' + Math.round(o.limit / max * 100) + '%"></span>'
+          + '<span class="rh-bar" style="height:' + pct + '%"><i class="soon" style="height:' + soon + '%"></i><i style="flex:1"></i><i class="done" style="height:' + done + '%"></i></span></span>'
+          + '<span class="rh-wk">' + esc(short(w.start)) + (w.over ? ' ⚠' : '') + '</span></button>';
+      }).join('');
+      var wk = openKey != null ? o.weeks[openKey] : null;
+      var list = wk ? '<div class="rh-week"><h3>Week of ' + esc(day(wk.start)) + ': ' + esc(hm(wk.minutes)) + '</h3>' + (wk.items.length ? '<ul class="rh-items">' + wk.items.map(function (it) {
+        var chips = (it.done ? '<span class="rh-chip">done</span>' : '') + (it.projected ? '<span class="rh-chip">not a task yet</span>' : '') + (it.moved ? '<span class="rh-chip">moved from ' + esc(short(it.moved_from)) + '</span>' : '')
+          + (it.hard && it.hard !== it.date ? '<span class="rh-chip warn">deadline ' + esc(short(it.hard)) + '</span>' : '');
+        var t = it.link ? '<a href="' + esc(it.link) + '">' + esc(it.title) + '</a>' : esc(it.title);
+        return '<li><span class="d">' + esc(day(it.date)) + '</span><span>' + t + chips + '</span><span class="m">' + esc(hm(it.minutes)) + '</span></li>';
+      }).join('') + '</ul>' : '<p class="rh-lead" style="margin:0">Nothing planned.</p>') + '</div>' : '';
+      return '<section class="rh-card" data-owner="' + o.staff_id + '"><div class="rh-who"><b>' + esc(o.name) + '</b><span>' + esc(o.role_label) + ' · about ' + esc(hm(o.average)) + ' a week · too full above ' + esc(hm(o.limit)) + '</span></div>'
+        + '<div class="rh-bars">' + cols + '</div>' + list + '</section>';
+    }).join('')
+      + '<div class="rh-key"><span><i style="background:var(--c-blue)"></i>planned</span><span><i style="background:var(--c-amber)"></i>too full</span><span><i style="background:var(--c-green)"></i>done</span><span><i style="background:var(--c-surface)"></i>not a task yet (more than six weeks off)</span><span>- - - the "too full" line</span></div>'
+      + '<div class="rh-tools"><button class="rh-btn small" type="button" data-act="generate">Make the next six weeks now</button><span class="rh-lead" style="margin:0">' + (p.generated_on ? 'Last made by Wren on ' + esc(day(p.generated_on)) + '.' : '') + '</span></div>';
+  }
+
+  function renderSugs() {
+    var p = state.plan, box = document.getElementById('rh-sugs');
+    if (!p.suggestions.length) {
+      var over = p.owners.some(function (o) { return o.weeks.some(function (w) { return w.over; }); });
+      box.innerHTML = '<div class="rh-empty">' + (over ? 'Some weeks are too full, but nothing in them can be done earlier. Change a job\'s date in "The year" if you want to spread it.' : 'Nothing to move. The next eight weeks are steady.') + '</div>';
+    } else {
+      box.innerHTML = p.suggestions.map(function (s) {
+        return '<div class="rh-sug"><div><b>' + esc(s.title) + '</b> (' + esc(hm(s.minutes)) + (s.name ? ', ' + esc(s.name) : '') + ')<small>Move it from ' + esc(day(s.from_date)) + ' to ' + esc(day(s.to_date))
+          + '. That week goes from ' + esc(hm(s.from_week_minutes)) + ' to ' + esc(hm(s.from_week_minutes - s.minutes)) + '; the week of ' + esc(short(s.to_week)) + ' goes from ' + esc(hm(s.to_week_minutes)) + ' to ' + esc(hm(s.to_week_minutes + s.minutes)) + '.</small></div>'
+          + '<button class="rh-btn primary" type="button" data-accept="' + s.task_id + '" data-to="' + esc(s.to_date) + '">Accept move</button></div>';
+      }).join('');
+    }
+    var mv = p.moved || [];
+    document.getElementById('rh-moved').innerHTML = mv.length ? '<div class="rh-card"><div class="rh-who"><b>Moved</b><span>jobs you have moved; put one back if it does not suit</span></div>' + mv.map(function (m) {
+      return '<div class="rh-sug"><div>' + esc(m.title) + '<small>Was ' + esc(day(m.moved_from)) + ', now ' + esc(day(m.moved_to)) + '.</small></div><button class="rh-btn small" type="button" data-undo="' + m.task_id + '">Put it back</button></div>';
+    }).join('') + '</div>' : '';
+  }
+
+  function loadPlan() {
+    return api('/plan').then(function (p) {
+      if (!p) return;
+      state.plan = p; banners(p); renderPlan(); renderSugs();
+    }).catch(function (e) { document.getElementById('rh-plan').innerHTML = '<div class="rh-empty">' + esc(errText(e)) + '</div>'; document.getElementById('rh-sugs').innerHTML = ''; });
+  }
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b || !document.getElementById('rh').contains(b)) return;
+    if (b.dataset.week) { var a = b.dataset.week.split(':'); state.open[a[0]] = state.open[a[0]] === Number(a[1]) ? null : Number(a[1]); renderPlan(); return; }
+    if (b.dataset.accept) {
+      b.disabled = true;
+      api('/moves/accept', 'POST', { task_id: Number(b.dataset.accept), to_date: b.dataset.to }).then(function (r) { if (r) say('Moved to ' + day(r.moved.to_date) + '. Only the date changed.'); return loadPlan(); })
+        .catch(function (err) { say(errText(err), true); loadPlan(); });
+      return;
+    }
+    if (b.dataset.undo) {
+      b.disabled = true;
+      api('/moves/undo', 'POST', { task_id: Number(b.dataset.undo) }).then(function (r) { if (r) say('Put back to ' + day(r.date) + '.'); return loadPlan(); }).catch(function (err) { say(errText(err), true); loadPlan(); });
+      return;
+    }
+    if (b.dataset.act === 'generate') {
+      b.disabled = true;
+      api('/generate', 'POST', {}).then(function (r) { if (r) say(r.created + r.adopted ? (r.created + r.adopted) + ' tasks made.' : 'Nothing new to make: the next six weeks are already there.'); return loadPlan(); })
+        .catch(function (err) { b.disabled = false; say(errText(err), true); });
+      return;
+    }
+    if (b.dataset.act === 'enable') {
+      b.disabled = true;
+      api('/settings', 'PUT', { enabled: true }).then(function () { say('Switched on. Wren makes the tasks each morning.'); return loadPlan(); }).catch(function (err) { b.disabled = false; say(errText(err), true); });
+      return;
+    }
+    if (b.id === 'rh-week-btn') {
+      api('/week-message').then(function (r) { var pre = document.getElementById('rh-week'); pre.textContent = r ? r.text : ''; pre.hidden = false; }).catch(function (err) { say(errText(err), true); });
+      return;
+    }
+    if (window.__rhYearClick) window.__rhYearClick(b, e);
+  });
+
+  window.__rh = { api: api, esc: esc, say: say, errText: errText, hm: hm, day: day, state: state, loadPlan: loadPlan };
+  document.addEventListener('wren:ready', function () { loadPlan(); if (window.__rhYearLoad) window.__rhYearLoad(); });
+})();
+</script>
+<script>
+(function () {
+  var X = window.__rh, esc = X.esc, state = X.state;
+  var GROUPS = [['weekly', 'Every week'], ['monthly', 'Every month'], ['termly', 'Every term and half term'], ['yearly', 'Through the year'], ['retired', 'Retired (kept as history)']];
+  var PATTERN = { weekly: 'Every week', monthly: 'Every month', months: 'Certain months of the year', termly: 'Every term', half_termly: 'Every half term', every_n_weeks: 'Every so many weeks', before_anchor: 'Before the funding headcount date' };
+  var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'], DAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday'];
+  function groupOf(j) { if (!j.active) return 'retired'; if (j.recurrence === 'weekly' || j.recurrence === 'every_n_weeks') return 'weekly'; if (j.recurrence === 'monthly') return 'monthly'; if (j.recurrence === 'termly' || j.recurrence === 'half_termly' || j.recurrence === 'before_anchor') return 'termly'; return 'yearly'; }
+  function opt(v, label, cur) { return '<option value="' + esc(v) + '"' + (String(v) === String(cur == null ? '' : cur) ? ' selected' : '') + '>' + esc(label) + '</option>'; }
+
+  function ruleFields(rec, r) {
+    r = r || {};
+    if (rec === 'weekly') return '<label>Day<select data-r="dow">' + DAYS.map(function (d, i) { return opt(i + 1, d, r.dow || 1); }).join('') + '</select></label>';
+    if (rec === 'monthly') return '<label>Day of the month<input type="number" min="1" max="31" data-r="dom" value="' + esc(r.dom || 1) + '"></label>';
+    if (rec === 'months') return '<label class="wide">Months<span class="ticks months">' + MONTHS.map(function (m, i) { return '<label><input type="checkbox" data-month="' + (i + 1) + '"' + ((r.months || []).indexOf(i + 1) > -1 ? ' checked' : '') + '>' + m + '</label>'; }).join('') + '</span></label>'
+      + '<label>Day of the month<input type="number" min="1" max="31" data-r="day" value="' + esc(r.day || 1) + '"></label>';
+    if (rec === 'termly' || rec === 'half_termly') return '<label>Counted from<select data-r="from">' + opt('start', 'the first day', r.from || 'start') + opt('end', 'the last day', r.from) + '</select></label>'
+      + '<label>Days after it (a minus number is before)<input type="number" min="-90" max="90" data-r="offset_days" value="' + esc(r.offset_days || 0) + '"></label>';
+    if (rec === 'every_n_weeks') return '<label>Every how many weeks<input type="number" min="1" max="52" data-r="weeks" value="' + esc(r.weeks || 6) + '"></label><label>Date of the first one<input type="date" data-r="start" value="' + esc(r.start || state.today || '') + '"></label>';
+    if (rec === 'before_anchor') return '<label>Working days before the headcount date<input type="number" min="0" max="40" data-r="working_days" value="' + esc(r.working_days == null ? 10 : r.working_days) + '"></label>'
+      + '<label>Tick by: working days before<input type="number" min="0" max="40" data-r="approve_working_days" value="' + esc(r.approve_working_days == null ? '' : r.approve_working_days) + '"></label>';
+    return '';
+  }
+  function form(j) {
+    var m = state.meta, isNew = !j.id;
+    var who = j.owner_staff_id ? 's:' + j.owner_staff_id : 'r:' + (j.owner_role || 'owner');
+    return '<form class="rh-form" data-form="' + (j.id || 'new') + '" novalidate>'
+      + '<label class="wide">Job<input type="text" data-f="title" maxlength="160" value="' + esc(j.title || '') + '"></label>'
+      + '<label class="wide">A line about it (shown on the task)<input type="text" data-f="detail" maxlength="600" value="' + esc(j.detail || '') + '"></label>'
+      + '<label>Area<select data-f="area">' + m.areas.map(function (a) { return opt(a, a, j.area || 'Admin'); }).join('') + '</select></label>'
+      + '<label>Who does it<select data-f="who"><optgroup label="A role">' + Object.keys(m.role_labels).map(function (r) { return opt('r:' + r, m.role_labels[r], who); }).join('') + '</optgroup><optgroup label="A person">'
+        + m.staff.map(function (s) { return opt('s:' + s.id, s.name, who); }).join('') + '</optgroup></select></label>'
+      + '<label>How often<select data-f="recurrence">' + Object.keys(PATTERN).map(function (k) { return opt(k, PATTERN[k], j.recurrence || 'monthly'); }).join('') + '</select></label>'
+      + '<span data-rule style="display:contents">' + ruleFields(j.recurrence || 'monthly', j.rule) + '</span>'
+      + '<label>Effort (minutes)<input type="number" min="1" max="2400" data-f="effort_minutes" value="' + esc(j.effort_minutes || 30) + '"></label>'
+      + '<label>Can be started this many days before<input type="number" min="0" max="120" data-f="prep_days" value="' + esc(j.prep_days || 0) + '"></label>'
+      + '<label>Tick by: days after its date (blank if none)<input type="number" min="0" max="120" data-f="approve_by_offset" value="' + esc(j.approve_by_offset == null ? '' : j.approve_by_offset) + '"></label>'
+      + '<label>Sent or due: days after its date<input type="number" min="0" max="120" data-f="due_offset" value="' + esc(j.due_offset || 0) + '"></label>'
+      + '<label class="wide">Wren page to open (starts with /)<input type="text" data-f="link" maxlength="200" value="' + esc(j.link || '') + '"></label>'
+      + '<span class="ticks wide" style="grid-column:1/-1"><label><input type="checkbox" data-f="statutory"' + (j.statutory ? ' checked' : '') + '>Statutory (a real deadline)</label>'
+        + '<label><input type="checkbox" data-f="movable"' + (j.movable === false ? '' : ' checked') + '>Wren may suggest doing it earlier</label>'
+        + '<label><input type="checkbox" data-f="date_confirmed"' + (j.date_confirmed === false ? '' : ' checked') + '>The date is confirmed</label></span>'
+      + (j.link_kind === 'signoff_pack' ? '<span class="rh-lead wide" style="grid-column:1/-1;margin:0">This is the tick for a sign-off pack. Its day of the month follows the dates on <a href="/roost/money.html?wm=today/signoff">Ready to sign off</a>.</span>' : '')
+      + '<span class="foot"><button class="rh-btn primary" type="submit">' + (isNew ? 'Add the job' : 'Save') + '</button><button class="rh-btn" type="button" data-job="cancel">Cancel</button></span></form>';
+  }
+  function read(f) {
+    var b = {}, g = function (k) { return f.querySelector('[data-f="' + k + '"]'); };
+    b.title = g('title').value; b.detail = g('detail').value; b.area = g('area').value;
+    var who = g('who').value.split(':'); if (who[0] === 's') { b.owner_staff_id = Number(who[1]); } else { b.owner_staff_id = null; b.owner_role = who[1]; }
+    b.recurrence = g('recurrence').value; b.rule = {};
+    f.querySelectorAll('[data-r]').forEach(function (el) { b.rule[el.dataset.r] = el.value; });
+    var ms = []; f.querySelectorAll('[data-month]').forEach(function (el) { if (el.checked) ms.push(Number(el.dataset.month)); }); if (b.recurrence === 'months') b.rule.months = ms;
+    b.effort_minutes = g('effort_minutes').value; b.prep_days = g('prep_days').value; b.approve_by_offset = g('approve_by_offset').value; b.due_offset = g('due_offset').value;
+    b.link = g('link').value; b.statutory = g('statutory').checked; b.movable = g('movable').checked; b.date_confirmed = g('date_confirmed').checked;
+    return b;
+  }
+
+  function render() {
+    var m = state.meta; if (!m) return;
+    document.getElementById('rh-roles').innerHTML = Object.keys(m.role_labels).map(function (r) {
+      return '<label>' + esc(m.role_labels[r]) + '<select data-role="' + r + '" aria-label="' + esc(m.role_labels[r]) + '">' + (r === 'owner' ? '' : opt('', 'Nobody yet', m.roles[r] || ''))
+        + m.staff.map(function (s) { return opt(s.id, s.name, m.roles[r] || ''); }).join('') + (m.roles[r] && !m.staff.some(function (s) { return s.id === m.roles[r]; }) ? opt(m.roles[r], 'Staff ' + m.roles[r] + ' (not active here)', m.roles[r]) : '') + '</select></label>';
+    }).join('');
+    document.getElementById('rh-new').innerHTML = state.edit === 'new' ? '<div class="rh-card">' + form({}) + '</div>' : '';
+    var by = {}; m.jobs.forEach(function (j) { var g = groupOf(j); (by[g] = by[g] || []).push(j); });
+    document.getElementById('rh-jobs').innerHTML = GROUPS.filter(function (g) { return by[g[0]]; }).map(function (g) {
+      return '<div class="rh-grp">' + g[1] + ' · ' + by[g[0]].length + '</div><div class="rh-card">' + by[g[0]].map(function (j) {
+        var chips = (j.statutory ? '<span class="rh-chip">statutory</span>' : '') + (j.date_confirmed ? '' : '<span class="rh-chip warn">date to confirm</span>')
+          + (j.link_kind === 'signoff_pack' ? '<span class="rh-chip">sign-off pack</span>' : '') + (j.owner.fallen_to_owner ? '<span class="rh-chip warn">nobody in that role yet</span>' : '');
+        var next = j.next && j.next.length ? ' · next ' + j.next.map(function (n) { return esc(X.day(n.planned)); }).join(', then ') : '';
+        return '<div class="rh-job" data-jobrow="' + j.id + '" data-retired="' + (j.active ? 0 : 1) + '"><div><div class="t">' + esc(j.title) + chips + '</div>'
+          + '<div class="w">' + esc(j.when) + ' · ' + esc(j.owner.name) + (j.owner.role_label ? ' (' + esc(j.owner.role_label) + ')' : '') + ' · ' + esc(X.hm(j.effort_minutes)) + ' · ' + esc(j.area) + next + '</div></div>'
+          + '<div class="acts">' + (j.active ? '<button class="rh-btn small" type="button" data-job="edit" data-id="' + j.id + '">Edit</button><button class="rh-btn small" type="button" data-job="retire" data-id="' + j.id + '">Retire</button>'
+            : '<button class="rh-btn small" type="button" data-job="restore" data-id="' + j.id + '">Bring back</button>') + '</div>'
+          + (state.edit === j.id ? form(j) : '') + '</div>';
+      }).join('') + '</div>';
+    }).join('') || '<div class="rh-empty">No jobs yet. Add one above.</div>';
+  }
+  function load() {
+    return X.api('/jobs').then(function (r) { if (!r) return; state.meta = r; state.today = r.today; render(); })
+      .catch(function (e) { document.getElementById('rh-jobs').innerHTML = '<div class="rh-empty">' + esc(X.errText(e)) + '</div>'; });
+  }
+  function both() { return Promise.all([load(), X.loadPlan()]); }
+
+  window.__rhYearLoad = load;
+  window.__rhYearClick = function (b) {
+    var act = b.dataset.job, id = Number(b.dataset.id);
+    if (act === 'new') { state.edit = 'new'; render(); var t = document.querySelector('[data-form="new"] [data-f="title"]'); if (t) t.focus(); }
+    else if (act === 'edit') { state.edit = state.edit === id ? null : id; render(); }
+    else if (act === 'cancel') { state.edit = null; render(); }
+    else if (act === 'retire') {
+      if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Retire it? Tap again'; setTimeout(function () { b.dataset.sure = ''; b.textContent = 'Retire'; }, 5000); return; }
+      b.disabled = true;
+      X.api('/jobs/' + id + '/retire', 'POST', {}).then(function (r) { if (r) X.say('Retired. ' + (r.cancelled ? r.cancelled + ' open task' + (r.cancelled === 1 ? '' : 's') + ' cancelled. ' : '') + 'Everything already done is kept.'); return both(); }).catch(function (e) { X.say(X.errText(e), true); both(); });
+    } else if (act === 'restore') {
+      b.disabled = true;
+      X.api('/jobs/' + id + '/restore', 'POST', {}).then(function () { X.say('Brought back.'); return both(); }).catch(function (e) { X.say(X.errText(e), true); both(); });
+    }
+  };
+  document.addEventListener('submit', function (e) {
+    var f = e.target.closest('.rh-form'); if (!f) return;
+    e.preventDefault();
+    var isNew = f.dataset.form === 'new', btn = f.querySelector('button[type="submit"]'); btn.disabled = true;
+    X.api('/jobs' + (isNew ? '' : '/' + f.dataset.form), isNew ? 'POST' : 'PUT', read(f)).then(function (r) {
+      if (!r) return;
+      state.edit = null;
+      X.say((isNew ? 'Added.' : 'Saved.') + (r.updated ? ' ' + r.updated + ' open task' + (r.updated === 1 ? '' : 's') + ' brought into step.' : '') + (r.created ? ' ' + r.created + ' new task' + (r.created === 1 ? '' : 's') + ' made.' : '') + (r.cancelled ? ' ' + r.cancelled + ' cancelled.' : ''));
+      return both();
+    }).catch(function (err) { btn.disabled = false; X.say(X.errText(err), true); });
+  });
+  document.addEventListener('change', function (e) {
+    var el = e.target;
+    if (el.dataset && el.dataset.f === 'recurrence') { el.closest('.rh-form').querySelector('[data-rule]').innerHTML = ruleFields(el.value, {}); return; }
+    if (el.dataset && el.dataset.role) {
+      var roles = {}; roles[el.dataset.role] = el.value ? Number(el.value) : null;
+      X.api('/settings', 'PUT', { roles: roles }).then(function () { X.say('Saved. Open tasks follow the next time Wren makes them.'); return both(); }).catch(function (err) { X.say(X.errText(err), true); load(); });
+    }
+  });
+})();
+</script>
+</body>
+</html>

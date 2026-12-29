@@ -1,0 +1,1124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <!-- b685 (2026-12-01) — this page now lives in Phone → Calls → Phone (/roost/phone.html#tab=calls/phone).
+     Opened on its own (an old link or bookmark) it goes there, keeping its query and #hash;
+     the tab loads it with ?embed=1 and it runs unchanged. Last standalone version: this file's .bak-b685-20261201 copy. -->
+<script data-b685-guard>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1'){var s=location.search.replace(/^\?/,'');location.replace("/roost/phone.html"+(s?'?'+s:'')+"#tab=calls/phone"+(location.hash.length>1?'&h='+encodeURIComponent(location.hash.slice(1)):''));}}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="wren-edition"  content="admin">
+  <meta name="wren-app-page" content="phone">
+  <title>Phone · Roost</title>
+  <link rel="stylesheet" href="/css/wren.css">
+  <!-- b351 — the appearance engine, synchronous so a saved palette is on the page before first paint -->
+  <script src="/js/wren-theme.js?v=b351"></script>
+  <link rel="stylesheet" href="/css/wren-shell-v2.css">
+  <style>
+    /* ═══════════════════════════════════════════════════════════════════════
+       b552 — Roost → Operations → ☎ Phone.
+
+       Wren Phone's management screen: which devices are online in which room,
+       the ring chains, the call log, missed calls, voicemails with their local
+       transcripts, and the settings (recording OFF by default and refused by
+       the server without an announcement and a retention period).
+
+       Colour: var(--c-*) tokens ONLY — no hex, no rgb(), no named colour. Tints
+       are color-mix() of a token, the house idiom in public/css/wren-tokens.css,
+       which is what keeps light and dark correct from one definition.
+       scripts/b351-colour-audit.js enforces this.
+       ═══════════════════════════════════════════════════════════════════════ */
+    .ph-wrap { max-width: 1100px; margin: 0 auto; padding: 16px 16px calc(env(safe-area-inset-bottom, 16px) + 48px); }
+    .ph-head h1 { font-size: 1.35rem; margin: 0 0 4px; color: var(--c-text); }
+    .ph-head p  { margin: 0 0 14px; color: var(--c-muted); font-size: .86rem; line-height: 1.5; max-width: 72ch; }
+
+    .ph-banner { border-radius: 12px; padding: 12px 14px; margin: 0 0 16px;
+      background: var(--c-surface); border: 1px solid var(--c-border);
+      border-left: 4px solid var(--c-amber); color: var(--c-text); font-size: .86rem; line-height: 1.5; }
+    .ph-banner strong { color: var(--c-amber); }
+    .ph-banner[data-tone="ok"]  { border-left-color: var(--c-ok); }
+    .ph-banner[data-tone="ok"] strong { color: var(--c-ok); }
+    .ph-banner[data-tone="bad"] { border-left-color: var(--c-danger); }
+    .ph-banner[data-tone="bad"] strong { color: var(--c-danger); }
+
+    .ph-tabs { display: flex; gap: 6px; overflow-x: auto; margin: 0 0 18px; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+    .ph-tabs button { flex: 0 0 auto; background: var(--c-surface); color: var(--c-muted);
+      border: 1px solid var(--c-border); border-radius: 999px; padding: 9px 15px;
+      font: inherit; font-size: .86rem; font-weight: 700; cursor: pointer; white-space: nowrap; }
+    .ph-tabs button:hover { color: var(--c-text); border-color: var(--c-border-strong); }
+    .ph-tabs button[aria-selected="true"] { background: var(--c-blue); color: var(--c-on-blue); border-color: transparent; }
+    .ph-tabs button:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 2px; }
+    .ph-pane[hidden] { display: none; }
+
+    .ph-card { background: var(--c-surface); border: 1px solid var(--c-border);
+      border-radius: 14px; padding: 16px; margin: 0 0 14px; }
+    .ph-card h2 { font-size: .98rem; margin: 0 0 4px; color: var(--c-text); }
+    .ph-card h2 + p { margin: 0 0 12px; color: var(--c-muted); font-size: .8rem; line-height: 1.5; }
+    .ph-card h3 { font-size: .86rem; margin: 14px 0 6px; color: var(--c-text); }
+
+    .ph-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+    .ph-stat { background: var(--c-surface-2); border: 1px solid var(--c-border);
+      border-radius: 12px; padding: 12px 14px; }
+    .ph-stat .n { font-size: 1.5rem; font-weight: 700; color: var(--c-text); font-variant-numeric: tabular-nums; }
+    .ph-stat .l { font-size: .74rem; color: var(--c-muted); text-transform: uppercase; letter-spacing: .06em; margin-top: 2px; }
+
+    .ph-dev { display: flex; align-items: center; gap: 10px; padding: 10px 0;
+      border-bottom: 1px solid var(--c-border); flex-wrap: wrap; }
+    .ph-dev:last-child { border-bottom: 0; }
+    .ph-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c-muted); flex: 0 0 auto; }
+    .ph-dot[data-on="1"] { background: var(--c-ok); }
+    .ph-dev .nm { font-weight: 700; font-size: .88rem; color: var(--c-text); }
+    .ph-dev .sub { font-size: .76rem; color: var(--c-muted); }
+    .ph-dev .right { margin-left: auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+
+    table.ph-t { width: 100%; border-collapse: collapse; font-size: .83rem; }
+    table.ph-t th { text-align: left; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em;
+      color: var(--c-muted); padding: 7px 8px; border-bottom: 1px solid var(--c-border); font-weight: 700; white-space: nowrap; }
+    table.ph-t td { padding: 9px 8px; border-bottom: 1px solid var(--c-border); color: var(--c-text); vertical-align: top; }
+    table.ph-t tr:last-child td { border-bottom: 0; }
+    .ph-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+    .ph-tag { display: inline-block; font-size: .7rem; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+      background: var(--c-surface-2); color: var(--c-muted); border: 1px solid var(--c-border); white-space: nowrap; }
+    .ph-tag[data-k="answered"], .ph-tag[data-k="completed"] {
+      color: var(--c-ok);     border-color: color-mix(in srgb, var(--c-ok) 55%, transparent); }
+    .ph-tag[data-k="missed"], .ph-tag[data-k="failed"] {
+      color: var(--c-danger); border-color: color-mix(in srgb, var(--c-danger) 55%, transparent); }
+    .ph-tag[data-k="voicemail"] {
+      color: var(--c-amber);  border-color: color-mix(in srgb, var(--c-amber) 55%, transparent); }
+    .ph-tag[data-k="blocked"] {
+      color: var(--c-purple); border-color: color-mix(in srgb, var(--c-purple) 55%, transparent); }
+
+    .ph-btn { background: var(--c-surface-2); color: var(--c-text); border: 1px solid var(--c-border-strong);
+      border-radius: 10px; padding: 8px 13px; font: inherit; font-size: .82rem; font-weight: 700; cursor: pointer; }
+    .ph-btn:hover { border-color: var(--c-focus); }
+    .ph-btn:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 2px; }
+    .ph-btn:disabled { opacity: .5; cursor: default; }
+    .ph-btn-primary { background: var(--c-blue); color: var(--c-on-blue); border-color: transparent; }
+    .ph-btn-danger  { background: var(--c-danger); color: var(--c-on-fill); border-color: transparent; }
+
+    .ph-in, .ph-sel { background: var(--c-surface-2); color: var(--c-text);
+      border: 1px solid var(--c-border-strong); border-radius: 9px; padding: 8px 10px;
+      font: inherit; font-size: .84rem; max-width: 100%; }
+    .ph-in:focus-visible, .ph-sel:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 1px; }
+    label.ph-lab { display: block; font-size: .74rem; color: var(--c-muted); margin: 10px 0 4px; font-weight: 700; }
+    .ph-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .ph-check { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0; font-size: .84rem; color: var(--c-text); }
+    .ph-check input { margin-top: 3px; }
+
+    .ph-step { background: var(--c-surface-2); border: 1px solid var(--c-border);
+      border-radius: 11px; padding: 11px 13px; margin: 0 0 9px; }
+    .ph-step .hdr { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .ph-step .no { font-weight: 700; font-size: .8rem; color: var(--c-blue); }
+    .ph-step .mem { font-size: .79rem; color: var(--c-muted); margin-top: 5px; line-height: 1.6; }
+    .ph-step .mem b { color: var(--c-text); font-weight: 700; }
+
+    .ph-vm { border: 1px solid var(--c-border); border-radius: 12px; padding: 12px 14px; margin: 0 0 10px;
+      background: var(--c-surface-2); }
+    .ph-vm.new { border-left: 4px solid var(--c-amber); }
+    .ph-vm .top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+    .ph-vm .num { font-weight: 700; font-size: .92rem; color: var(--c-text); }
+    .ph-vm .when { font-size: .75rem; color: var(--c-muted); }
+    .ph-vm .tx { margin: 9px 0 0; font-size: .86rem; line-height: 1.55; color: var(--c-text);
+      background: var(--c-surface); border-radius: 9px; padding: 9px 11px; }
+    .ph-vm .tx[data-state="pending"], .ph-vm .tx[data-state="failed"],
+    .ph-vm .tx[data-state="empty"] { color: var(--c-muted); font-style: italic; }
+    .ph-vm audio { width: 100%; margin-top: 9px; }
+
+    .ph-msg { font-size: .82rem; margin: 9px 0 0; color: var(--c-muted); min-height: 1.1em; }
+    .ph-msg.ok  { color: var(--c-ok); }
+    .ph-msg.err { color: var(--c-danger); }
+    .ph-empty { color: var(--c-muted); font-size: .85rem; padding: 14px 0; }
+    .ph-pre { font: 400 .74rem/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap;
+      word-break: break-word; background: var(--c-surface-2); border: 1px solid var(--c-border);
+      border-radius: 9px; padding: 10px 11px; color: var(--c-text); max-height: 260px; overflow: auto; }
+    .ph-sk { height: 14px; border-radius: 7px; background: var(--c-surface-2); margin: 8px 0; }
+    .ph-sk.w60 { width: 60%; } .ph-sk.w80 { width: 80%; }
+  </style>
+</head>
+<body>
+
+<div class="ph-wrap">
+  <div class="ph-head">
+    <h1>☎ Phone</h1>
+    <p>Wren's own phone system: a call comes in, rings the room tablets, falls through to the office
+       and the manager's mobile, and takes a message if nobody can get to it. Everything below reads
+       the same routing engine a real call goes through, so what you see here is what a caller gets.</p>
+  </div>
+
+  <div id="ph-banner" class="ph-banner" hidden></div>
+
+  <div class="ph-tabs" role="tablist" aria-label="Phone sections">
+    <button role="tab" id="t-live"     aria-controls="p-live"     aria-selected="true"  data-tab="live">Devices &amp; live</button>
+    <button role="tab" id="t-groups"   aria-controls="p-groups"   aria-selected="false" data-tab="groups">Ring groups</button>
+    <button role="tab" id="t-calls"    aria-controls="p-calls"    aria-selected="false" data-tab="calls">Call log</button>
+    <button role="tab" id="t-voicemail" aria-controls="p-voicemail" aria-selected="false" data-tab="voicemail">Voicemail</button>
+    <button role="tab" id="t-screening" aria-controls="p-screening" aria-selected="false" data-tab="screening">James screening</button>
+    <button role="tab" id="t-settings" aria-controls="p-settings" aria-selected="false" data-tab="settings">Settings</button>
+  </div>
+
+  <!-- ══ Devices & live ══════════════════════════════════════════════════ -->
+  <section class="ph-pane" id="p-live" role="tabpanel" aria-labelledby="t-live">
+    <div class="ph-card">
+      <h2>Simulate an incoming call</h2>
+      <p>Runs the real routing engine and rings the real browsers that are on duty — so answer,
+         no-answer and voicemail can all be tested without a phone line. Every tablet in the
+         building will ring, so pick your moment.</p>
+      <div class="ph-row">
+        <select class="ph-sel" id="sim-group" aria-label="Ring group to call"></select>
+        <input class="ph-in" id="sim-from" value="+447700900123" aria-label="Caller's number" style="width:170px">
+        <button class="ph-btn ph-btn-primary" id="sim-go">Simulate a call</button>
+      </div>
+      <div class="ph-check">
+        <input type="checkbox" id="sim-hours" checked>
+        <label for="sim-hours">Ignore opening hours (otherwise a call outside 8am–6pm goes straight to voicemail, which is correct but not much of a test)</label>
+      </div>
+      <p class="ph-msg" id="sim-msg"></p>
+      <div id="sim-live"></div>
+    </div>
+
+    <div class="ph-card">
+      <h2>Devices</h2>
+      <p>A device is a browser signed in to Wren with the phone switched on — a room tablet, an
+         office laptop, a phone with Nest open. Only the ones showing <em>online</em> are rung;
+         the engine skips the rest rather than ringing silence.</p>
+      <div id="dev-list"><div class="ph-sk w80"></div><div class="ph-sk w60"></div></div>
+    </div>
+  </section>
+
+  <!-- ══ Ring groups ════════════════════════════════════════════════════ -->
+  <section class="ph-pane" id="p-groups" role="tabpanel" aria-labelledby="t-groups" hidden>
+    <div class="ph-card">
+      <h2>What happens when the phone rings</h2>
+      <p>Each group is tried step by step. Everything in a step rings at once and the first to
+         answer wins; if nobody does within the step's time, the next one starts.</p>
+      <div id="grp-list"><div class="ph-sk w80"></div></div>
+      <p class="ph-msg" id="grp-msg"></p>
+    </div>
+  </section>
+
+  <!-- ══ Call log ═══════════════════════════════════════════════════════ -->
+  <section class="ph-pane" id="p-calls" role="tabpanel" aria-labelledby="t-calls" hidden>
+    <div class="ph-card">
+      <h2>Last 30 days</h2>
+      <p>How often step 1 misses is the number worth watching: if calls keep reaching step 2
+         because a tablet was asleep rather than because nobody was free, fix the tablet.</p>
+      <div class="ph-grid" id="call-stats"></div>
+    </div>
+    <div class="ph-card">
+      <h2>Calls</h2>
+      <div class="ph-row" style="margin-bottom:10px">
+        <select class="ph-sel" id="call-filter" aria-label="Filter calls by outcome">
+          <option value="">Everything</option>
+          <option value="missed">Missed only</option>
+          <option value="voicemail">Left a message</option>
+          <option value="answered">Answered</option>
+          <option value="blocked">Refused by Wren</option>
+        </select>
+        <button class="ph-btn" id="call-refresh">Refresh</button>
+      </div>
+      <div class="ph-scroll" id="call-list"><div class="ph-sk w80"></div></div>
+    </div>
+  </section>
+
+  <!-- ══ Voicemail ══════════════════════════════════════════════════════ -->
+  <section class="ph-pane" id="p-voicemail" role="tabpanel" aria-labelledby="t-voicemail" hidden>
+    <div class="ph-card">
+      <h2>Messages</h2>
+      <p>Transcribed on this machine by Wren's own speech service — the audio never leaves the
+         building, which is the same rule as voice notes and observations.</p>
+      <div class="ph-row" style="margin-bottom:10px">
+        <button class="ph-btn" id="vm-refresh">Refresh</button>
+        <label class="ph-row" style="gap:6px;font-size:.82rem;color:var(--c-muted)">
+          <input type="checkbox" id="vm-unheard"> Only the ones nobody has heard
+        </label>
+      </div>
+      <div id="vm-list"><div class="ph-sk w80"></div></div>
+      <p class="ph-msg" id="vm-msg"></p>
+    </div>
+  </section>
+
+  <!-- ══ Settings ═══════════════════════════════════════════════════════ -->
+  <!-- ══ James screening (b556) ══════════════════════════════════════════════ -->
+  <section class="ph-pane" id="p-screening" role="tabpanel" aria-labelledby="t-screening" hidden>
+    <div class="ph-card">
+      <h2>Who James can interrupt</h2>
+      <p>When a caller asks for somebody by name &mdash; or for &ldquo;the manager&rdquo; &mdash; James takes
+         their name and what they want, then puts a card on the screens of the people below. Whoever
+         presses <strong>Answer</strong> first gets the call; everybody else&rsquo;s card closes.
+         Nobody is on this list until you put them on it, and a screened call shows the caller&rsquo;s
+         name and reason to everyone it rings.</p>
+      <div id="scr-banner" class="ph-banner" hidden></div>
+      <div id="scr-people"><div class="ph-sk w80"></div><div class="ph-sk w60"></div></div>
+      <p class="ph-msg" id="scr-msg"></p>
+    </div>
+
+    <div class="ph-card">
+      <h2>Test the card</h2>
+      <p>Opens a real screening card on <em>your own</em> screen &mdash; never a colleague&rsquo;s &mdash; so you
+         can see what it looks like, watch the transcript arrive and try the buttons. No call is made
+         and James is not involved, so a decision has nobody to tell.</p>
+      <div class="ph-row">
+        <input class="ph-in" id="scr-sim-name" value="Marcus Hale" aria-label="Caller's name" style="width:160px">
+        <input class="ph-in" id="scr-sim-reason" value="Ofsted &mdash; arranging an inspection date"
+               aria-label="Reason for the call" style="width:260px">
+        <select class="ph-sel" id="scr-sim-urgency" aria-label="Urgency">
+          <option value="normal">Normal</option>
+          <option value="urgent">Urgent</option>
+        </select>
+        <button class="ph-btn ph-btn-primary" id="scr-sim-go">Show me the card</button>
+        <button class="ph-btn" id="scr-sim-line" disabled>Add a transcript line</button>
+      </div>
+      <p class="ph-msg" id="scr-sim-msg"></p>
+    </div>
+
+    <div class="ph-card">
+      <h2>Screened calls</h2>
+      <p>Who called, why, who answered or declined, and how long the caller waited on hold for the
+         decision. &ldquo;James handled&rdquo; is a sales, recruitment or marketing call he dealt with
+         himself and never put through.</p>
+      <div class="ph-row" style="margin-bottom:10px">
+        <select class="ph-sel" id="scr-log-days" aria-label="How far back">
+          <option value="7">Last 7 days</option>
+          <option value="30" selected>Last 30 days</option>
+          <option value="90">Last 90 days</option>
+        </select>
+        <button class="ph-btn" id="scr-log-refresh">Refresh</button>
+      </div>
+      <div class="ph-scroll" id="scr-log"><div class="ph-sk w80"></div></div>
+      <p class="ph-msg" id="scr-log-msg"></p>
+    </div>
+  </section>
+
+  <section class="ph-pane" id="p-settings" role="tabpanel" aria-labelledby="t-settings" hidden>
+    <div class="ph-card">
+      <h2>Phone line</h2>
+      <p>Wren Phone ships switched off and with no carrier. Connecting one is on its own page,
+         because it asks for credentials and shows you exactly what it would change before it
+         changes anything.</p>
+      <div class="ph-row">
+        <a class="ph-btn ph-btn-primary" href="/roost/phone.html?wm=lines/connect">Connect a phone line →</a>
+        <span class="ph-tag" id="set-provider">checking…</span>
+      </div>
+      <div class="ph-check">
+        <input type="checkbox" id="set-enabled">
+        <label for="set-enabled"><strong>Wren Phone is switched on.</strong> With this off, nothing rings
+          and nothing dials, whatever else is configured.</label>
+      </div>
+      <p class="ph-msg" id="set-msg"></p>
+    </div>
+
+    <div class="ph-card">
+      <h2>Opening hours</h2>
+      <p>Outside these hours a call goes straight to the message-taking step. A nursery phone
+         ringing in an empty building at nine at night is not a feature.</p>
+      <div id="set-hours"></div>
+    </div>
+
+    <div class="ph-card">
+      <h2>Dialling out</h2>
+      <div class="ph-check">
+        <input type="checkbox" id="out-enabled">
+        <label for="out-enabled">Staff can dial out from the Wren dial pad</label>
+      </div>
+      <p style="font-size:.8rem;color:var(--c-muted);line-height:1.55;margin:4px 0 0">
+        UK landlines and mobiles only. Premium-rate, personal-redirect and directory-enquiry
+        numbers are refused, and so are 999, 112, 101 and 111 — Wren cannot place emergency
+        calls, because they would not carry this building's address. Staff are told to use a
+        mobile or a landline.
+      </p>
+      <div class="ph-row" style="margin-top:12px">
+        <div>
+          <label class="ph-lab" for="out-calls">Most calls per day</label>
+          <input class="ph-in" id="out-calls" type="number" min="1" max="2000" style="width:110px">
+        </div>
+        <div>
+          <label class="ph-lab" for="out-cost">Daily spend cap (£, estimated)</label>
+          <input class="ph-in" id="out-cost" type="number" min="1" max="500" step="1" style="width:110px">
+        </div>
+        <div>
+          <label class="ph-lab" for="out-rate">Most calls per person per hour</label>
+          <input class="ph-in" id="out-rate" type="number" min="1" max="300" style="width:110px">
+        </div>
+      </div>
+      <p class="ph-msg" id="out-msg"></p>
+      <p style="font-size:.78rem;color:var(--c-muted);margin-top:10px" id="out-spend"></p>
+    </div>
+
+    <div class="ph-card">
+      <h2>App-to-app calling (Wren Phone phase 2)</h2>
+      <p>Browser-to-browser calls over Wren itself — no carrier, no phone number. All three are
+         off by default; turning any of them on does not touch the carrier line above.</p>
+      <div class="ph-check">
+        <input type="checkbox" id="app-enabled">
+        <label for="app-enabled"><strong>Staff can call each other and tablets inside Wren.</strong>
+          A "Wren" tab appears in the dial pad on Roost, Nest and Seed.</label>
+      </div>
+      <div class="ph-check">
+        <input type="checkbox" id="app-parents">
+        <label for="app-parents"><strong>Parents can "Call the nursery" from their app.</strong>
+          Only their own child's room(s) and the office — never a member of staff's personal phone.</label>
+      </div>
+      <div class="ph-check">
+        <input type="checkbox" id="app-keyperson">
+        <label for="app-keyperson">Also let a parent ring their child's key person directly (falls
+          through to the room, then the office, if not answered)</label>
+      </div>
+      <p class="ph-msg" id="app-msg"></p>
+    </div>
+
+    <div class="ph-card">
+      <h2>Call recording</h2>
+      <p>Off, and it stays off unless you deliberately turn it on. Recording a call that
+         identifies someone is processing their personal data: UK law expects the caller to be
+         told at the start of the call, and expects a retention limit. Wren will not let this be
+         switched on without both.</p>
+      <div class="ph-check">
+        <input type="checkbox" id="rec-enabled">
+        <label for="rec-enabled">Record calls</label>
+      </div>
+      <label class="ph-lab" for="rec-ann">What every caller will hear, before anything else</label>
+      <input class="ph-in" id="rec-ann" style="width:100%"
+             placeholder="This call may be recorded for training and safeguarding purposes.">
+      <label class="ph-lab" for="rec-days">Delete recordings after (days)</label>
+      <input class="ph-in" id="rec-days" type="number" min="1" max="365" style="width:110px" placeholder="30">
+      <p class="ph-msg" id="rec-msg"></p>
+      <button class="ph-btn" id="rec-save" style="margin-top:10px">Save recording settings</button>
+    </div>
+  </section>
+</div>
+
+<script src="/js/wren-shell-v2.js"></script>
+<script>
+(function () {
+  'use strict';
+  var API = '/api/phone';
+  var cfg = null, groups = [];
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function errText(e) {
+    // Wren.api rejects with the response BODY, not an Error — e.message is
+    // undefined. (reference: wren_api_rejects_with_body)
+    if (!e) return 'Something went wrong.';
+    return e.message || e.error || (typeof e === 'string' ? e : 'Something went wrong.');
+  }
+  function say(el, text, cls) { var n = $(el); if (!n) return; n.className = 'ph-msg' + (cls ? ' ' + cls : ''); n.textContent = text || ''; }
+
+  function prettyNumber(n) {
+    if (!n) return 'Withheld';
+    var m = /^\+44(\d+)$/.exec(String(n));
+    if (!m) return String(n);
+    var d = m[1];
+    if (/^7\d{9}$/.test(d)) return '0' + d.slice(0, 4) + ' ' + d.slice(4, 7) + ' ' + d.slice(7);
+    if (/^20\d{8}$/.test(d)) return '020 ' + d.slice(2, 6) + ' ' + d.slice(6);
+    return '0' + d;
+  }
+  function when(ts) {
+    if (!ts) return '—';
+    var d = new Date(ts);
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' ' +
+           d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  }
+  function ago(ts) {
+    if (!ts) return 'never';
+    var s = Math.round((Date.now() - new Date(ts).getTime()) / 1000);
+    if (s < 60) return s + 's ago';
+    if (s < 3600) return Math.round(s / 60) + ' min ago';
+    if (s < 86400) return Math.round(s / 3600) + 'h ago';
+    return Math.round(s / 86400) + 'd ago';
+  }
+  function dur(s) {
+    if (s == null) return '—';
+    return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
+  }
+
+  /* ══ Tabs ══ */
+  var LOADERS = { live: loadLive, groups: loadGroups, calls: loadCalls, voicemail: loadVoicemail,
+                  screening: loadScreening, settings: loadSettings };
+  var loaded = {};
+  function show(tab) {
+    ['live', 'groups', 'calls', 'voicemail', 'screening', 'settings'].forEach(function (t) {
+      var btn = $('t-' + t), pane = $('p-' + t);
+      if (!btn || !pane) return;
+      var on = t === tab;
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      pane.hidden = !on;
+    });
+    location.hash = '#' + tab;
+    if (!loaded[tab] && LOADERS[tab]) { loaded[tab] = true; LOADERS[tab](); }
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.ph-tabs button'), function (b) {
+    b.addEventListener('click', function () { show(b.dataset.tab); });
+  });
+
+  /* ══ Banner: the honest state of the phone ══ */
+  function paintBanner() {
+    var b = $('ph-banner');
+    if (!cfg) { b.hidden = true; return; }
+    b.hidden = false;
+    var c = cfg.config || {};
+    if (!c.enabled) {
+      b.dataset.tone = 'warn';
+      b.innerHTML = '<strong>Wren Phone is switched off.</strong> Nothing rings and nothing dials. ' +
+        'The simulator below still works, so the routing can be set up and tested before the line goes live.';
+    } else if (c.provider === 'simulator') {
+      b.dataset.tone = 'warn';
+      b.innerHTML = '<strong>Running on the simulator.</strong> Real calls are not connected — ' +
+        'the chain rings real browsers in this building, but no carrier is involved and nothing can dial out.';
+    } else {
+      b.dataset.tone = 'ok';
+      b.innerHTML = '<strong>Live on ' + esc(c.provider) + '.</strong> Calls to the nursery number ring through Wren.';
+    }
+  }
+
+  /* ══ Devices & live ══ */
+  function loadLive() {
+    Wren.api(API + '/devices').then(function (d) {
+      var box = $('dev-list');
+      if (!d.devices || !d.devices.length) {
+        box.innerHTML = '<p class="ph-empty">No devices yet. A device appears here the first time ' +
+          'somebody with the phone capability opens Wren and taps "go on duty".</p>';
+        return;
+      }
+      var html = '';
+      if (d.alerts && d.alerts.length) {
+        html += '<div class="ph-banner" data-tone="bad" style="margin-bottom:12px"><strong>' +
+          d.alerts.length + ' room device' + (d.alerts.length === 1 ? '' : 's') + ' offline during opening hours.</strong> ' +
+          d.alerts.map(function (a) { return esc(a.message); }).join(' ') + '</div>';
+      }
+      html += d.devices.map(function (v) {
+        return '<div class="ph-dev">' +
+          '<span class="ph-dot" data-on="' + (v.online ? 1 : 0) + '" title="' + (v.online ? 'Online' : 'Offline') + '"></span>' +
+          '<span><span class="nm">' + esc(v.label || v.identity) + '</span>' +
+          '<span class="sub"> · ' + esc(v.room_name || (v.is_office ? 'Office' : 'No room')) +
+          (v.staff_name ? ' · ' + esc(v.staff_name) : '') + '</span>' +
+          '<div class="sub">' + esc(v.kind) + ' · last seen ' + ago(v.last_seen_at) +
+          (v.on_duty ? ' · on duty' : '') + '</div></span>' +
+          '<span class="right">' +
+          '<select class="ph-sel" data-dev-room="' + v.id + '" aria-label="Room for this device"></select>' +
+          '<button class="ph-btn" data-dev-office="' + v.id + '" aria-pressed="' + (v.is_office ? 'true' : 'false') + '">' +
+          (v.is_office ? 'Office ✓' : 'Mark as office') + '</button>' +
+          '</span></div>';
+      }).join('');
+      box.innerHTML = html;
+
+      // Room pickers
+      Wren.api(API + '/pickers').then(function (p) {
+        Array.prototype.forEach.call(box.querySelectorAll('[data-dev-room]'), function (sel) {
+          var id = Number(sel.dataset.devRoom);
+          var dev = d.devices.find(function (x) { return x.id === id; });
+          sel.innerHTML = '<option value="">No room</option>' + (p.rooms || []).map(function (r) {
+            return '<option value="' + r.id + '"' + (dev && dev.room_id === r.id ? ' selected' : '') + '>' + esc(r.name) + '</option>';
+          }).join('');
+          sel.addEventListener('change', function () {
+            Wren.api(API + '/devices/' + id, { method: 'PATCH', body: { room_id: sel.value ? Number(sel.value) : null } })
+              .then(function () { loaded.live = true; loadLive(); })
+              .catch(function (e) { say('sim-msg', errText(e), 'err'); });
+          });
+        });
+      }).catch(function () {});
+
+      Array.prototype.forEach.call(box.querySelectorAll('[data-dev-office]'), function (btn) {
+        btn.addEventListener('click', function () {
+          var id = Number(btn.dataset.devOffice);
+          var now = btn.getAttribute('aria-pressed') === 'true';
+          Wren.api(API + '/devices/' + id, { method: 'PATCH', body: { is_office: !now } })
+            .then(function () { loaded.live = true; loadLive(); })
+            .catch(function (e) { say('sim-msg', errText(e), 'err'); });
+        });
+      });
+    }).catch(function (e) {
+      $('dev-list').innerHTML = '<p class="ph-empty">' + esc(errText(e)) + '</p>';
+    });
+
+    loadGroupOptions();
+    pollLive();
+  }
+
+  function loadGroupOptions() {
+    if (groups.length) { paintGroupOptions(); return; }
+    Wren.api(API + '/groups').then(function (d) {
+      groups = d.groups || [];
+      paintGroupOptions();
+    }).catch(function () {});
+  }
+  function paintGroupOptions() {
+    var sel = $('sim-group');
+    if (!sel) return;
+    sel.innerHTML = groups.map(function (g) {
+      return '<option value="' + esc(g.slug) + '"' + (g.is_default ? ' selected' : '') + '>' + esc(g.name) + '</option>';
+    }).join('');
+  }
+
+  var livePoll = null;
+  function pollLive() {
+    if (livePoll) return;
+    livePoll = setInterval(function () {
+      if ($('p-live').hidden) return;
+      Wren.api(API + '/simulate/live').then(function (d) {
+        var box = $('sim-live');
+        if (!d.calls || !d.calls.length) { box.innerHTML = ''; return; }
+        box.innerHTML = d.calls.map(function (c) {
+          return '<div class="ph-step"><div class="hdr"><span class="no">' + esc(c.status) + '</span>' +
+            '<span>' + esc(prettyNumber(c.from)) + ' → ' + esc(c.group || '—') + '</span>' +
+            '<span class="ph-tag">step ' + c.step + '</span>' +
+            '<span class="ph-tag">' + c.ringing + ' browser' + (c.ringing === 1 ? '' : 's') +
+            (c.pstn_legs ? ' + ' + c.pstn_legs + ' mobile' : '') + '</span></div>' +
+            '<div class="mem">' + c.events.map(function (e) { return esc(e.event); }).join(' → ') + '</div></div>';
+        }).join('');
+      }).catch(function () {});
+    }, 2000);
+  }
+
+  $('sim-go').addEventListener('click', function () {
+    var btn = $('sim-go');
+    btn.disabled = true;
+    say('sim-msg', 'Ringing…');
+    Wren.api(API + '/simulate', { method: 'POST', body: {
+      group: $('sim-group').value || null,
+      from: $('sim-from').value || '+447700900123',
+      ignore_hours: $('sim-hours').checked,
+    } }).then(function (d) {
+      btn.disabled = false;
+      var n = d.call && d.call.ringing;
+      say('sim-msg', n
+        ? 'Ringing ' + n + ' device' + (n === 1 ? '' : 's') + '. Answer it on one of them, or leave it and watch it fall through.'
+        : 'Nothing is on duty right now, so the call fell straight through. Open Wren on a tablet and tap "go on duty" first.',
+        n ? 'ok' : 'err');
+    }).catch(function (e) {
+      btn.disabled = false;
+      say('sim-msg', errText(e), 'err');
+    });
+  });
+
+  /* ══ Ring groups ══ */
+  function loadGroups() {
+    Wren.api(API + '/groups').then(function (d) {
+      groups = d.groups || [];
+      paintGroupOptions();
+      var box = $('grp-list');
+      if (!groups.length) { box.innerHTML = '<p class="ph-empty">No ring groups.</p>'; return; }
+      box.innerHTML = groups.map(function (g) {
+        return '<div class="ph-card" style="margin-bottom:12px;background:var(--c-surface-2)">' +
+          '<h2>' + esc(g.name) + (g.is_default ? ' <span class="ph-tag">where unknown calls land</span>' : '') + '</h2>' +
+          '<p>' + (g.room_name ? 'The ' + esc(g.room_name) + ' line.' : 'Not tied to a room.') + '</p>' +
+          (g.steps || []).map(function (s) {
+            return '<div class="ph-step"><div class="hdr">' +
+              '<span class="no">Step ' + s.step_no + '</span>' +
+              '<span>' + esc(s.label || (s.kind === 'voicemail' ? 'Take a message' : 'Ring')) + '</span>' +
+              (s.kind === 'ring' ? '<span class="ph-tag">' + s.timeout_s + 's</span>' : '<span class="ph-tag" data-k="voicemail">voicemail</span>') +
+              '</div><div class="mem">' + describeMembers(s) + '</div></div>';
+          }).join('') +
+          '<div class="ph-row" style="margin-top:8px">' +
+          '<button class="ph-btn" data-preview="' + esc(g.slug) + '">What would happen right now?</button>' +
+          '<button class="ph-btn" data-addnum="' + esc(g.slug) + '">Add a mobile to step 2</button>' +
+          '</div><div data-preview-out="' + esc(g.slug) + '"></div></div>';
+      }).join('');
+
+      Array.prototype.forEach.call(box.querySelectorAll('[data-preview]'), function (btn) {
+        btn.addEventListener('click', function () {
+          var slug = btn.dataset.preview;
+          var out = box.querySelector('[data-preview-out="' + slug + '"]');
+          out.innerHTML = '<div class="ph-sk w60"></div>';
+          Wren.api(API + '/groups/' + encodeURIComponent(slug) + '/preview').then(function (p) {
+            var head = p.open && p.open.open
+              ? 'Open now (' + esc(p.open.from) + '–' + esc(p.open.to) + ').'
+              : 'Closed now — a call would go straight to the message step.';
+            out.innerHTML = '<div class="ph-pre">' + esc(head) + '\n\n' + (p.steps || []).map(function (s) {
+              if (s.kind !== 'ring') return 'step ' + (s.step_no || '-') + ': ' + s.kind;
+              return 'step ' + s.step_no + ' (' + s.timeout_s + 's): ' +
+                ((s.targets || []).length ? s.targets.map(function (t) {
+                  return t.type === 'number' ? 'a mobile' : (t.label || t.identity);
+                }).join(', ') : 'NOTHING ONLINE — falls straight through') +
+                ((s.offline_devices || []).length ? '\n          skipped (offline): ' +
+                  s.offline_devices.map(function (o) { return o.label || o.identity; }).join(', ') : '');
+            }).join('\n') + '</div>';
+          }).catch(function (e) { out.innerHTML = '<p class="ph-msg err">' + esc(errText(e)) + '</p>'; });
+        });
+      });
+
+      Array.prototype.forEach.call(box.querySelectorAll('[data-addnum]'), function (btn) {
+        btn.addEventListener('click', function () { addNumberToStep2(btn.dataset.addnum); });
+      });
+    }).catch(function (e) {
+      $('grp-list').innerHTML = '<p class="ph-empty">' + esc(errText(e)) + '</p>';
+    });
+  }
+
+  function describeMembers(s) {
+    if (s.kind === 'voicemail') return 'The caller is invited to leave a message. It is transcribed here and lands in Voicemail.';
+    if (!s.members || !s.members.length) return '<b>Nobody.</b> This step would fall straight through.';
+    return s.members.map(function (m) {
+      switch (m.member_type) {
+        case 'room_tablets':   return '<b>Tablets</b> in ' + esc(m.room_name || 'the room');
+        case 'room_staff':     return '<b>Staff</b> working in ' + esc(m.room_name || 'the room') + ', wherever they are signed in';
+        case 'office_devices': return '<b>Office</b> devices';
+        case 'staff':          return '<b>' + esc(m.staff_name || 'A member of staff') + '</b>';
+        case 'device':         return '<b>' + esc(m.device_label || m.device_identity || 'A device') + '</b>';
+        case 'number':         return '<b>A mobile</b> (' + esc(prettyNumber(m.number_e164)) + ')';
+        default:               return esc(m.member_type);
+      }
+    }).join(' · ');
+  }
+
+  /* Adding a mobile is the one edit this screen does to a chain, because it is
+     the one the research says matters: step 2 has to reach a real phone, and a
+     staff mobile is a number only a person can supply. */
+  function addNumberToStep2(slug) {
+    var g = groups.find(function (x) { return x.slug === slug; });
+    if (!g) return;
+    var num = window.prompt('Mobile or landline to ring at step 2 (UK only):', '');
+    if (!num) return;
+    var steps = (g.steps || []).map(function (s) {
+      return {
+        label: s.label, timeout_s: s.timeout_s, kind: s.kind,
+        members: (s.members || []).map(function (m) {
+          return { member_type: m.member_type, room_id: m.room_id, staff_id: m.staff_id,
+                   device_id: m.device_id, number_e164: m.number_e164 };
+        }),
+      };
+    });
+    var two = steps[1];
+    if (!two || two.kind !== 'ring') { say('grp-msg', 'This group has no step 2 to add a number to.', 'err'); return; }
+    two.members.push({ member_type: 'number', number_e164: num });
+    Wren.api(API + '/groups/' + encodeURIComponent(slug), { method: 'PUT', body: { steps: steps } })
+      .then(function () { say('grp-msg', 'Added. Step 2 will now ring that number too.', 'ok'); loaded.groups = true; loadGroups(); })
+      .catch(function (e) { say('grp-msg', errText(e), 'err'); });
+  }
+
+  /* ══ Call log ══ */
+  function loadCalls() {
+    var f = $('call-filter').value;
+    Wren.api(API + '/calls' + (f ? '?outcome=' + encodeURIComponent(f) : '')).then(function (d) {
+      var s = d.stats || {};
+      $('call-stats').innerHTML =
+        stat(s.total, 'Calls') + stat(s.answered, 'Answered') + stat(s.missed, 'Missed') +
+        stat(s.voicemail, 'Messages left') + stat(s.reached_step_2, 'Reached step 2') +
+        stat(s.blocked, 'Refused by Wren');
+      var box = $('call-list');
+      if (!d.calls || !d.calls.length) { box.innerHTML = '<p class="ph-empty">No calls yet.</p>'; return; }
+      box.innerHTML = '<table class="ph-t"><thead><tr><th>When</th><th>From</th><th>For</th>' +
+        '<th>Outcome</th><th>Step</th><th>Answered by</th><th>Length</th></tr></thead><tbody>' +
+        d.calls.map(function (c) {
+          return '<tr><td>' + esc(when(c.started_at)) + '</td>' +
+            '<td>' + esc(c.direction === 'outbound' ? '→ ' + prettyNumber(c.to_number) : prettyNumber(c.from_number)) + '</td>' +
+            '<td>' + esc(c.group_name || '—') + '</td>' +
+            '<td><span class="ph-tag" data-k="' + esc(c.outcome) + '">' + esc(c.outcome) + '</span>' +
+            (c.notes ? '<div class="sub" style="font-size:.72rem;color:var(--c-muted)">' + esc(c.notes) + '</div>' : '') + '</td>' +
+            '<td>' + (c.step_reached == null ? '—' : c.step_reached) + '</td>' +
+            '<td>' + esc(c.answered_by_name || c.answered_device_label || '—') + '</td>' +
+            '<td>' + esc(dur(c.duration_s)) + '</td></tr>';
+        }).join('') + '</tbody></table>';
+    }).catch(function (e) {
+      $('call-list').innerHTML = '<p class="ph-empty">' + esc(errText(e)) + '</p>';
+    });
+  }
+  function stat(n, l) {
+    return '<div class="ph-stat"><div class="n">' + (n == null ? '—' : n) + '</div><div class="l">' + esc(l) + '</div></div>';
+  }
+  $('call-refresh').addEventListener('click', loadCalls);
+  $('call-filter').addEventListener('change', loadCalls);
+
+  /* ══ Voicemail ══ */
+  function loadVoicemail() {
+    Wren.api(API + '/voicemails' + ($('vm-unheard').checked ? '?unheard=1' : '')).then(function (d) {
+      var box = $('vm-list');
+      if (!d.voicemails || !d.voicemails.length) { box.innerHTML = '<p class="ph-empty">No messages.</p>'; return; }
+      box.innerHTML = d.voicemails.map(function (v) {
+        var tx = v.transcript_state === 'done'
+          ? (v.transcript ? esc(v.transcript) : 'Nothing audible on the recording.')
+          : v.transcript_state === 'pending' ? 'Being transcribed…'
+          : v.transcript_state === 'failed' ? 'Could not be transcribed — play the recording.'
+          : 'No transcript.';
+        var txState = v.transcript_state === 'done' && v.transcript ? 'done'
+          : v.transcript_state === 'done' ? 'empty' : v.transcript_state;
+        return '<div class="ph-vm' + (v.heard_at ? '' : ' new') + '">' +
+          '<div class="top"><span class="num">' + esc(prettyNumber(v.from_number)) + '</span>' +
+          '<span class="when">' + esc(when(v.created_at)) + (v.duration_s ? ' · ' + v.duration_s + 's' : '') +
+          (v.group_name ? ' · ' + esc(v.group_name) : '') + '</span>' +
+          (v.heard_at ? '<span class="ph-tag">heard' + (v.heard_by_name ? ' by ' + esc(v.heard_by_name) : '') + '</span>'
+                      : '<span class="ph-tag" data-k="voicemail">new</span>') + '</div>' +
+          '<p class="tx" data-state="' + esc(txState) + '">' + tx + '</p>' +
+          '<audio controls preload="none" src="' + API + '/voicemails/' + v.id + '/audio"></audio>' +
+          '<div class="ph-row" style="margin-top:8px">' +
+          (v.heard_at ? '' : '<button class="ph-btn" data-vm-heard="' + v.id + '">Mark as heard</button>') +
+          (v.transcript_state === 'failed' || (v.transcript_state === 'done' && !v.transcript)
+            ? '<button class="ph-btn" data-vm-tx="' + v.id + '">Try transcribing again</button>' : '') +
+          '</div></div>';
+      }).join('');
+
+      // The <audio> element sends no Authorization header, so the src above is a
+      // plain GET that the Roost gate would refuse. Fetch each one with the
+      // token and hand the element a blob URL instead.
+      Array.prototype.forEach.call(box.querySelectorAll('audio'), function (a) {
+        var url = a.getAttribute('src');
+        a.removeAttribute('src');
+        a.addEventListener('play', function () {
+          if (a.dataset.loaded) return;
+          a.dataset.loaded = '1';
+          fetch(url, { headers: Wren.authHeaders ? Wren.authHeaders() : { Authorization: 'Bearer ' + Wren.getToken() } })
+            .then(function (r) { return r.blob(); })
+            .then(function (b) { a.src = URL.createObjectURL(b); a.play(); })
+            .catch(function () { say('vm-msg', 'That recording could not be played.', 'err'); });
+        }, { once: true });
+      });
+
+      Array.prototype.forEach.call(box.querySelectorAll('[data-vm-heard]'), function (btn) {
+        btn.addEventListener('click', function () {
+          Wren.api(API + '/voicemails/' + btn.dataset.vmHeard + '/heard', { method: 'POST', body: {} })
+            .then(function () { loaded.voicemail = true; loadVoicemail(); })
+            .catch(function (e) { say('vm-msg', errText(e), 'err'); });
+        });
+      });
+      Array.prototype.forEach.call(box.querySelectorAll('[data-vm-tx]'), function (btn) {
+        btn.addEventListener('click', function () {
+          btn.disabled = true;
+          say('vm-msg', 'Transcribing…');
+          Wren.api(API + '/voicemails/' + btn.dataset.vmTx + '/transcribe', { method: 'POST', body: {} })
+            .then(function () { say('vm-msg', 'Done.', 'ok'); loaded.voicemail = true; loadVoicemail(); })
+            .catch(function (e) { btn.disabled = false; say('vm-msg', errText(e), 'err'); });
+        });
+      });
+    }).catch(function (e) {
+      $('vm-list').innerHTML = '<p class="ph-empty">' + esc(errText(e)) + '</p>';
+    });
+  }
+  $('vm-refresh').addEventListener('click', loadVoicemail);
+  $('vm-unheard').addEventListener('change', loadVoicemail);
+
+  /* ══ Settings ══ */
+  var DAYS = [['mon', 'Monday'], ['tue', 'Tuesday'], ['wed', 'Wednesday'], ['thu', 'Thursday'],
+              ['fri', 'Friday'], ['sat', 'Saturday'], ['sun', 'Sunday']];
+
+  function loadSettings() {
+    Wren.api(API + '/settings').then(function (d) {
+      cfg = d;
+      paintBanner();
+      var c = d.config || {};
+      $('set-provider').textContent = (c.provider || 'none') + (c.enabled ? ' · on' : ' · off');
+      $('set-enabled').checked = !!c.enabled;
+
+      $('set-hours').innerHTML = DAYS.map(function (p) {
+        var v = (c.hours || {})[p[0]];
+        var open = Array.isArray(v);
+        return '<div class="ph-row" style="margin-bottom:6px">' +
+          '<label style="width:92px;font-size:.84rem;color:var(--c-text)">' + p[1] + '</label>' +
+          '<input type="checkbox" data-day="' + p[0] + '"' + (open ? ' checked' : '') +
+          ' aria-label="Open on ' + p[1] + '">' +
+          '<input class="ph-in" type="time" data-from="' + p[0] + '" value="' + (open ? esc(v[0]) : '08:00') + '" style="width:120px">' +
+          '<span style="color:var(--c-muted)">to</span>' +
+          '<input class="ph-in" type="time" data-to="' + p[0] + '" value="' + (open ? esc(v[1]) : '18:00') + '" style="width:120px">' +
+          '</div>';
+      }).join('') + '<button class="ph-btn" id="hours-save" style="margin-top:8px">Save hours</button>' +
+        '<p class="ph-msg" id="hours-msg"></p>';
+      $('hours-save').addEventListener('click', saveHours);
+
+      var o = c.outbound || {};
+      $('out-enabled').checked = o.enabled !== false;
+      $('out-calls').value = o.daily_call_cap || 120;
+      $('out-cost').value = o.daily_cost_cap_gbp || 15;
+      $('out-rate').value = o.per_user_per_hour || 30;
+      var sp = d.spend_today || {};
+      $('out-spend').textContent = 'Today so far: ' + (sp.calls || 0) + ' calls, about £' +
+        (Number(sp.est_cost_gbp || 0).toFixed(2)) + ' estimated. The real figure is the carrier’s bill; ' +
+        'this estimate exists to stop a runaway, not to do the accounts.';
+
+      var r = c.recording || {};
+      $('rec-enabled').checked = !!r.enabled;
+      $('rec-ann').value = r.announcement || '';
+      $('rec-days').value = r.retention_days || '';
+
+      // b573c should-fix: the three app-calling switches, same read pattern
+      // as every other setting on this page — read with === true, never
+      // Boolean(), so a stray stored string can never flip one on by mistake.
+      $('app-enabled').checked = c.app_calls_enabled === true;
+      $('app-parents').checked = c.app_calls_parents === true;
+      $('app-keyperson').checked = c.app_calls_parent_keyperson === true;
+    }).catch(function (e) { say('set-msg', errText(e), 'err'); });
+  }
+
+  function saveConfig(patch, msgEl) {
+    say(msgEl, 'Saving…');
+    return Wren.api(API + '/settings', { method: 'PUT', body: patch })
+      .then(function (d) { cfg = Object.assign(cfg || {}, { config: d.config }); paintBanner(); say(msgEl, 'Saved.', 'ok'); })
+      .catch(function (e) { say(msgEl, errText(e), 'err'); return Promise.reject(e); });
+  }
+
+  $('set-enabled').addEventListener('change', function () {
+    saveConfig({ enabled: $('set-enabled').checked }, 'set-msg').catch(function () {
+      $('set-enabled').checked = !$('set-enabled').checked;
+    });
+  });
+
+  [['app-enabled', 'app_calls_enabled'], ['app-parents', 'app_calls_parents'], ['app-keyperson', 'app_calls_parent_keyperson']]
+    .forEach(function (pair) {
+      var id = pair[0], key = pair[1];
+      $(id).addEventListener('change', function () {
+        var patch = {}; patch[key] = $(id).checked;
+        saveConfig(patch, 'app-msg').catch(function () { $(id).checked = !$(id).checked; });
+      });
+    });
+
+  function saveHours() {
+    var hours = {};
+    DAYS.forEach(function (p) {
+      var on = document.querySelector('[data-day="' + p[0] + '"]').checked;
+      hours[p[0]] = on
+        ? [document.querySelector('[data-from="' + p[0] + '"]').value,
+           document.querySelector('[data-to="' + p[0] + '"]').value]
+        : null;
+    });
+    saveConfig({ hours: hours }, 'hours-msg').catch(function () {});
+  }
+
+  ['out-enabled', 'out-calls', 'out-cost', 'out-rate'].forEach(function (id) {
+    $(id).addEventListener('change', function () {
+      saveConfig({ outbound: {
+        enabled: $('out-enabled').checked,
+        allow: ['uk_landline', 'uk_mobile'],
+        daily_call_cap: Number($('out-calls').value) || 120,
+        daily_cost_cap_gbp: Number($('out-cost').value) || 15,
+        per_user_per_hour: Number($('out-rate').value) || 30,
+      } }, 'out-msg').catch(function () {});
+    });
+  });
+
+  $('rec-save').addEventListener('click', function () {
+    saveConfig({ recording: {
+      enabled: $('rec-enabled').checked,
+      announcement: $('rec-ann').value,
+      retention_days: Number($('rec-days').value) || null,
+    } }, 'rec-msg').catch(function () {});
+  });
+
+  /* ══ James screening (b556) ══
+     The list of people James may interrupt, a self-test for the card, and the
+     screened-call log. The card itself is NOT drawn here — it is
+     public/js/wren-screening.js, injected by the shell on every page, so what
+     this tab tests is the real card and not a copy of it. */
+  var scrSimId = null;
+
+  function loadScreening() {
+    loadScreeningLog();
+    Wren.api(API + '/screening/people').then(function (d) {
+      var b = $('scr-banner');
+      b.hidden = false;
+      if (!d.wren_phone_live) {
+        b.dataset.tone = 'warn';
+        b.innerHTML = '<strong>An answered call goes to a mobile.</strong> No phone line is connected ' +
+          'yet, so &ldquo;put me through&rdquo; means James transfers the caller to the number on that ' +
+          'person&rsquo;s staff record. Connect a line and you can send it to their Wren softphone instead.';
+      } else {
+        b.dataset.tone = 'ok';
+        b.innerHTML = '<strong>The line is connected.</strong> An answered call can go to a mobile or ' +
+          'to that person&rsquo;s Wren softphone &mdash; their choice, below.';
+      }
+      if (!d.push_configured) {
+        b.innerHTML += '<br><br>Push notifications are not configured on this install, so the card only ' +
+          'appears while Roost is open. With the app closed, nothing reaches them.';
+      }
+
+      var box = $('scr-people');
+      box.textContent = '';
+      if (!d.people.length) {
+        box.innerHTML = '<p class="ph-empty">Nobody on the staff list holds a manager or admin role, ' +
+          'so there is nobody to screen calls to.</p>';
+        return;
+      }
+      d.people.forEach(function (p) { box.appendChild(personRow(p, d.wren_phone_live)); });
+    }).catch(function (e) { say('scr-msg', errText(e), 'err'); });
+  }
+
+  function personRow(p, phoneLive) {
+    var row = document.createElement('div');
+    row.className = 'ph-dev';
+    row.style.alignItems = 'flex-start';
+
+    var dot = document.createElement('span');
+    dot.className = 'ph-dot';
+    dot.dataset.on = p.can_be_rung ? '1' : '0';
+    row.appendChild(dot);
+
+    var left = document.createElement('div');
+    // Fixed basis, not minWidth: with a flexible one the controls on the right
+    // started at a different x on every row, which reads as broken.
+    left.style.flex = '0 0 200px';
+    left.innerHTML = '<div class="nm">' + esc(p.display_name) + '</div>' +
+      '<div class="sub">' + esc(p.role || '') +
+      (p.screenable
+        ? (p.can_be_rung ? ' &middot; James can ring this card'
+            : (p.in_quiet_hours ? ' &middot; quiet hours' : ' &middot; marked unavailable'))
+        : ' &middot; not screened') + '</div>';
+    row.appendChild(left);
+
+    var right = document.createElement('div');
+    right.className = 'right';
+    right.style.alignItems = 'center';
+    right.style.rowGap = '8px';
+
+    right.appendChild(sw(p, 'screenable', 'James may ring them'));
+    right.appendChild(sw(p, 'available', 'Available now'));
+
+    var dsel = document.createElement('select');
+    dsel.className = 'ph-sel';
+    dsel.setAttribute('aria-label', 'Where an answered call goes for ' + p.display_name);
+    dsel.innerHTML = '<option value="mobile">To their mobile</option>' +
+      '<option value="wren_phone"' + (phoneLive ? '' : ' disabled') + '>To their Wren phone' +
+      (phoneLive ? '' : ' (no line yet)') + '</option>';
+    dsel.value = p.destination;
+    dsel.addEventListener('change', function () { savePerson(p.staff_id, { destination: dsel.value }); });
+    right.appendChild(dsel);
+
+    if (p.destination === 'mobile' && !p.has_staff_phone && !p.destination_number) {
+      var warn = document.createElement('span');
+      warn.className = 'ph-tag';
+      warn.dataset.k = 'missed';
+      warn.textContent = 'No number on record';
+      right.appendChild(warn);
+    }
+
+    var q = document.createElement('span');
+    q.className = 'ph-row';
+    q.style.gap = '4px';
+    var qf = document.createElement('input'), qt = document.createElement('input');
+    [qf, qt].forEach(function (i) { i.type = 'time'; i.className = 'ph-in'; i.style.width = '108px'; });
+    qf.value = (p.quiet_from || '').slice(0, 5);
+    qt.value = (p.quiet_to || '').slice(0, 5);
+    qf.setAttribute('aria-label', 'Quiet hours start for ' + p.display_name);
+    qt.setAttribute('aria-label', 'Quiet hours end for ' + p.display_name);
+    var qlab = document.createElement('span');
+    qlab.className = 'sub';
+    qlab.textContent = 'Quiet';
+    var onQ = function () { savePerson(p.staff_id, { quiet_from: qf.value || null, quiet_to: qt.value || null }); };
+    qf.addEventListener('change', onQ);
+    qt.addEventListener('change', onQ);
+    q.appendChild(qlab); q.appendChild(qf); q.appendChild(qt);
+    right.appendChild(q);
+
+    row.appendChild(right);
+    return row;
+  }
+
+  function sw(p, field, label) {
+    var wrap = document.createElement('label');
+    wrap.className = 'ph-check';
+    wrap.style.margin = '0';
+    var cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = Boolean(p[field]);
+    cb.addEventListener('change', function () {
+      var patch = {};
+      patch[field] = cb.checked;
+      savePerson(p.staff_id, patch);
+    });
+    wrap.appendChild(cb);
+    wrap.appendChild(document.createTextNode(label));
+    return wrap;
+  }
+
+  function savePerson(staffId, patch) {
+    say('scr-msg', 'Saving…');
+    Wren.api(API + '/screening/people/' + staffId, { method: 'PUT', body: patch })
+      .then(function () { say('scr-msg', 'Saved.', 'ok'); loadScreening(); })
+      .catch(function (e) { say('scr-msg', errText(e), 'err'); });
+  }
+
+  $('scr-sim-go').addEventListener('click', function () {
+    say('scr-sim-msg', 'Opening a card on this screen…');
+    Wren.api(API + '/screening/simulate', { method: 'POST', body: {
+      caller_name: $('scr-sim-name').value,
+      reason: $('scr-sim-reason').value,
+      urgency: $('scr-sim-urgency').value,
+    } }).then(function (d) {
+      if (!d.ok) {
+        say('scr-sim-msg', d.reason === 'nobody_available'
+          ? 'Nothing opened: you are not on the screening list, or you are marked unavailable or in quiet hours.'
+          : 'Nothing opened (' + esc(d.reason || 'unknown') + ').', 'err');
+        return;
+      }
+      scrSimId = d.screen_id;
+      $('scr-sim-line').disabled = false;
+      say('scr-sim-msg', 'Card ' + d.screen_id + ' is on screen' +
+        (d.watchers ? '' : ' — your live channel was not connected, so it may take up to two seconds to appear') +
+        '. It closes itself after 25 seconds.', 'ok');
+    }).catch(function (e) { say('scr-sim-msg', errText(e), 'err'); });
+  });
+
+  $('scr-sim-line').addEventListener('click', function () {
+    if (!scrSimId) return;
+    var lines = [
+      { role: 'james',  text: 'Can I ask what it is about?' },
+      { role: 'caller', text: 'It is about our inspection window.' },
+      { role: 'james',  text: 'Let me see if anyone is free — please hold.' },
+    ];
+    var l = lines[Math.floor(Math.random() * lines.length)];
+    Wren.api(API + '/screening/simulate/transcript', { method: 'POST', body: {
+      screen_id: scrSimId, role: l.role, text: l.text,
+    } }).then(function (d) {
+      say('scr-sim-msg', d.appended ? 'Line added to the transcript.' : 'That card has closed.',
+          d.appended ? 'ok' : '');
+      if (!d.appended) { scrSimId = null; $('scr-sim-line').disabled = true; }
+    }).catch(function (e) { say('scr-sim-msg', errText(e), 'err'); });
+  });
+
+  function waited(ms) {
+    if (ms == null) return '—';
+    return ms < 1000 ? ms + 'ms' : (ms / 1000).toFixed(1) + 's';
+  }
+  var SCR_LABEL = {
+    answered: 'Put through', declined: 'Not now', message: 'Message taken',
+    timed_out: 'No answer', ringing: 'On screen now', handled: 'James handled',
+  };
+  var SCR_TAG = {
+    answered: 'answered', declined: 'missed', message: 'voicemail',
+    timed_out: 'missed', ringing: 'completed', handled: 'blocked',
+  };
+
+  function loadScreeningLog() {
+    Wren.api(API + '/screening/log?days=' + encodeURIComponent($('scr-log-days').value))
+      .then(function (d) {
+        var box = $('scr-log');
+        if (!d.rows.length) {
+          box.innerHTML = '<p class="ph-empty">No screened calls yet. They appear here as soon as ' +
+            'James starts using the card.</p>';
+          return;
+        }
+        var h = '<table class="ph-t"><thead><tr><th>When</th><th>Caller</th><th>Asked for</th>' +
+          '<th>Why</th><th>Outcome</th><th>Who</th><th>Waited</th></tr></thead><tbody>';
+        d.rows.forEach(function (r) {
+          h += '<tr>' +
+            '<td style="white-space:nowrap">' + esc(when(r.created_at)) + '</td>' +
+            '<td>' + esc(r.caller_name || prettyNumber(r.caller_number)) +
+              (r.urgency === 'urgent' ? ' <span class="ph-tag" data-k="missed">Urgent</span>' : '') +
+              '<div class="sub" style="font-size:.72rem;color:var(--c-muted)">' +
+              esc(prettyNumber(r.caller_number)) + '</div></td>' +
+            '<td>' + esc(r.wanted_person || '—') + '</td>' +
+            '<td>' + esc(r.reason || '—') + '</td>' +
+            '<td><span class="ph-tag" data-k="' + (SCR_TAG[r.status] || '') + '">' +
+              esc(SCR_LABEL[r.status] || r.status) + '</span>' +
+              (r.callback_minutes ? ' <span class="sub">call back in ' + r.callback_minutes + ' min</span>' : '') + '</td>' +
+            '<td>' + esc(r.decided_by_name || '—') + '</td>' +
+            '<td style="white-space:nowrap">' + esc(waited(r.waited_ms)) + '</td>' +
+            '</tr>';
+        });
+        box.innerHTML = h + '</tbody></table>';
+      }).catch(function (e) { say('scr-log-msg', errText(e), 'err'); });
+  }
+  $('scr-log-refresh').addEventListener('click', loadScreeningLog);
+  $('scr-log-days').addEventListener('change', loadScreeningLog);
+
+  /* ══ Start ══
+     wren:ready fires at the end of buildShell(). Calling a loader from a script
+     tag would race the shell and the data would never arrive (CLAUDE.md rule 7). */
+  function start() {
+    Wren.api(API + '/settings').then(function (d) { cfg = d; paintBanner(); }).catch(function () {});
+    var want = (location.hash || '').replace('#', '');
+    show(LOADERS[want] ? want : 'live');
+  }
+  document.addEventListener('wren:ready', start);
+})();
+</script>
+</body>
+</html>

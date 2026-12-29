@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="wren-edition" content="admin">
+  <title>Wren Signing — Roost</title>
+  <link rel="stylesheet" href="/css/wren.css">
+  <script src="/js/wren-theme.js?v=b351"></script>
+  <link rel="stylesheet" href="/css/wren-shell-v2.css">
+  <link rel="stylesheet" href="/css/design-tokens.css">
+  <script src="/icons/wren-icons.js?v=b146" defer></script>
+  <script src="/js/wren-shell-v2.js" defer></script>
+  <!-- b681 (2026-12-01) — Wren Signing: who has done the key word signing course, and the list of
+       signs with their sources. GET /api/signing/report and /api/signing/review (managers). The course
+       itself is an ordinary course: publish it, assign it and see attempts on the CPD pages as usual.
+       Staff names only; no child data. Tokens only. -->
+  <style>
+    #sr-page { max-width: 1100px; margin: 0 auto; padding: 16px; color: var(--c-text); }
+    #sr-page h1 { font-size: 1.5rem; margin: 0 0 4px; }
+    #sr-page h2 { font-size: 1.1rem; margin: 0 0 10px; }
+    #sr-page .sr-sub { color: var(--c-muted); margin: 0 0 16px; font-size: .95rem; line-height: 1.45; }
+    #sr-page .sr-card { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 12px; padding: 16px; margin-bottom: 16px; min-width: 0; }
+    #sr-page .sr-stats { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+    #sr-page .sr-stat { flex: 1 1 140px; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 12px; padding: 12px 14px; }
+    #sr-page .sr-stat b { display: block; font-size: 1.6rem; }
+    #sr-page .sr-stat span { color: var(--c-muted); font-size: .85rem; }
+    #sr-page .sr-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    #sr-page table { width: 100%; border-collapse: collapse; font-size: .9rem; min-width: 520px; }
+    #sr-page th { text-align: left; color: var(--c-muted); font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; padding: 8px; border-bottom: 2px solid var(--c-border); }
+    #sr-page td { padding: 8px; border-bottom: 1px solid var(--c-border); vertical-align: top; overflow-wrap: anywhere; }
+    #sr-page .sr-bar { width: 110px; height: 8px; border-radius: 999px; background: var(--c-bg); border: 1px solid var(--c-border); overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 6px; }
+    #sr-page .sr-bar i { display: block; height: 100%; background: var(--c-ok); }
+    #sr-page .sr-pill { display: inline-block; font-size: .72rem; font-weight: 700; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--c-border); color: var(--c-muted); white-space: nowrap; }
+    #sr-page .sr-pill.ok { color: var(--c-ok); border-color: var(--c-ok); }
+    #sr-page .sr-pill.warn { color: var(--c-amber); border-color: var(--c-amber); }
+    #sr-page a { color: var(--c-blue); }
+    /* b681b: sign of the week per room + how many families practised it */
+    #sr-page .sr-rooms { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+    #sr-page .sr-room { border: 1px solid var(--c-border); border-radius: 12px; padding: 12px 14px; background: var(--c-bg); min-width: 0; }
+    #sr-page .sr-room .sr-w { font-size: 1.3rem; font-weight: 800; text-transform: uppercase; letter-spacing: .02em; }
+    #sr-page .sr-room select { min-height: 40px; border-radius: 8px; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text); font: inherit; font-size: .88rem; padding: 4px 8px; max-width: 100%; margin-top: 4px; }
+    #sr-page .sr-err { color: var(--c-danger); font-size: .85rem; }
+    #sr-page .sr-muted { color: var(--c-muted); font-size: .85rem; line-height: 1.45; }
+  </style>
+</head>
+<body>
+<div id="sr-page">
+  <h1>Wren Signing</h1>
+  <p class="sr-sub">The key word signing course for staff: ten short modules in Nest (More → CPD &amp; Reflection → Wren Signing). Finishing it puts a
+    certificate and a CPD record on the person's file. <a href="/roost/training.html?wm=matrix/old-matrix">CPD matrix and course library</a></p>
+  <div id="sr-body"><p class="sr-muted">Loading…</p></div>
+</div>
+<script>
+(function () {
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+  function day(d) { return d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; }
+  // b681b — families learning alongside us: each room's sign of the week and how many families ticked
+  // "I've practised this" in the parents app this week. Counts only; never which family.
+  function fam(n) { return n + (n === 1 ? ' family' : ' families'); }
+  function familiesCard(f, wk) {
+    if (!f || !f.rooms) return '';
+    var opts = (wk && wk.options) || [];
+    return '<div class="sr-card" id="sr-families"><h2>Families: sign of the week</h2><p class="sr-muted" style="margin:0 0 12px">' +
+      (f.families_on ? 'Families see their room’s sign under <b>Learn to sign with us</b> in the parents app and can tick “I’ve practised this”.'
+        : '<b>The families’ page is switched off.</b> Families cannot see it yet; nothing has been sent to them.') +
+      ' Week beginning ' + esc(day(f.week_start)) + '. Counts only: never which family.</p><div class="sr-rooms">' +
+      f.rooms.map(function (r) {
+        return '<div class="sr-room"><span class="sr-muted">' + esc(r.name) + '</span><div class="sr-w">' + esc(r.word || '–') + '</div>' +
+          '<p style="margin:4px 0 6px"><b>' + fam(r.families) + '</b> practised ‘' + esc(r.word || '') + '’ this week</p>' +
+          (r.others.length ? '<p class="sr-muted" style="margin:0 0 6px">Also practised: ' + r.others.map(function (o) { return esc(o.word) + ' (' + o.families + ')'; }).join(', ') + '</p>' : '') +
+          (opts.length ? '<label class="sr-muted">Change the sign<br><select data-week-room="' + r.room_id + '"><option value=""' + (r.chosen ? '' : ' selected') + '>Follow the course order' +
+            (wk.course_order ? ' (' + esc(wk.course_order.word) + ' this week)' : '') + '</option>' +
+            opts.map(function (o) { return '<option value="' + esc(o.id) + '"' + (r.chosen && r.sign_id === o.id ? ' selected' : '') + '>' + esc(o.word) + '</option>'; }).join('') + '</select></label>' : '') +
+          '</div>';
+      }).join('') + '</div><p class="sr-err" id="sr-week-err"></p></div>';
+  }
+  function loadFamilies() {
+    return Promise.all([Wren.api('/api/signing/families').catch(function () { return null; }), Wren.api('/api/signing/week').catch(function () { return null; })]);
+  }
+  document.addEventListener('change', function (e) {
+    var sel = e.target.closest && e.target.closest('#sr-families select[data-week-room]'); if (!sel) return;
+    sel.disabled = true;
+    Wren.api('/api/signing/week/' + sel.getAttribute('data-week-room'), { method: 'PUT', body: JSON.stringify({ sign_id: sel.value || null }) })
+      .then(loadFamilies).then(function (r) {
+        var old = document.getElementById('sr-families'), tmp = document.createElement('div');
+        tmp.innerHTML = familiesCard(r[0], r[1]); if (old && tmp.firstChild) old.replaceWith(tmp.firstChild);
+      }).catch(function (err) { sel.disabled = false; var m = document.getElementById('sr-week-err'); if (m) m.textContent = (err && (err.detail || err.error || err.message)) || 'That did not save'; });
+  });
+  function boot() {
+    var box = document.getElementById('sr-body');
+    Promise.all([Wren.api('/api/signing/report'), Wren.api('/api/signing/review'), loadFamilies()]).then(function (r) {
+      var rep = r[0], rev = r[1], h = '';
+      if (rep.status !== 'published') h += '<div class="sr-card"><b>The course is not published yet.</b> <span class="sr-muted">Staff cannot see it until you publish it from the course library on the CPD page.</span></div>';
+      h += '<div class="sr-stats"><div class="sr-stat"><b>' + rep.totals.completed + '</b><span>completed</span></div>' +
+        '<div class="sr-stat"><b>' + rep.totals.started + '</b><span>part way</span></div>' +
+        '<div class="sr-stat"><b>' + (rep.totals.staff - rep.totals.completed - rep.totals.started) + '</b><span>not started</span></div>' +
+        '<div class="sr-stat"><b>' + esc(+rep.cpd_hours) + ' h</b><span>CPD each</span></div></div>';
+      h += familiesCard(r[2][0], r[2][1]);
+      h += '<div class="sr-card"><h2>Who has done it</h2><div class="sr-wrap"><table><thead><tr><th>Staff</th><th>Modules</th><th>Course</th><th>Tried it</th><th>Last activity</th></tr></thead><tbody>' +
+        rep.staff.map(function (s) {
+          return '<tr><td><b>' + esc([s.first_name, s.last_name].filter(Boolean).join(' ')) + '</b><br><span class="sr-muted">' + esc(s.role || '') + '</span></td>' +
+            '<td><span class="sr-bar"><i style="width:' + (s.modules_passed * 10) + '%"></i></span>' + s.modules_passed + ' / 10</td>' +
+            '<td>' + (s.completed_at ? '<span class="sr-pill ok">Completed ' + esc(day(s.completed_at)) + '</span>' + (s.score_pct != null ? ' <span class="sr-muted">' + s.score_pct + '%</span>' : '')
+              : (s.modules_passed ? '<span class="sr-pill warn">Part way</span>' : '<span class="sr-pill">Not started</span>')) + '</td>' +
+            '<td>' + (s.practice_task_at ? esc(day(s.practice_task_at)) : '<span class="sr-muted">–</span>') + '</td>' +
+            '<td class="sr-muted">' + esc(day(s.last_activity || s.completed_at)) + '</td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+      var held = rev.signs.filter(function (s) { return s.needs_check; });
+      h += '<div class="sr-card"><h2>The signs and their sources</h2><p class="sr-muted">' + rev.counts.signs + ' signs: ' + rev.counts.shown + ' confirmed and shown to staff, ' + held.length +
+        ' held back until someone has watched the video and cleared them. Staff never see a held sign.</p><div class="sr-wrap"><table><thead><tr><th>Sign</th><th>Status</th><th>Sources</th><th>Our words, or why it is held</th></tr></thead><tbody>' +
+        held.concat(rev.signs.filter(function (s) { return !s.needs_check; })).map(function (s) {
+          return '<tr><td><b>' + esc(s.word) + '</b><br><span class="sr-muted">module ' + s.module + (s.core ? ' · core' : '') + '</span></td>' +
+            '<td>' + (s.needs_check ? '<span class="sr-pill warn">Needs check</span>' : '<span class="sr-pill ok">Confirmed</span>') + '</td>' +
+            '<td>' + (s.video ? '<a href="' + esc(s.video) + '" target="_blank" rel="noopener noreferrer">video</a>' : 'no video found') +
+            (s.text_source ? ' · <a href="' + esc(s.text_source) + '" target="_blank" rel="noopener noreferrer">written entry</a>' : '') + '</td>' +
+            '<td>' + esc(s.needs_check ? s.check_reasons.join('. ') : s.how) + '</td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+      box.innerHTML = h;
+    }).catch(function (e) {
+      box.innerHTML = '<div class="sr-card">' + esc((e && (e.detail || e.error || e.message)) || 'Could not load the report') + '</div>';
+    });
+  }
+  document.addEventListener('wren:ready', boot);
+})();
+</script>
+</body>
+</html>

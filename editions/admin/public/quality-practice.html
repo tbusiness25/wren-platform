@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- b685 (2026-12-01) — this page now lives in Quality and inspection → Practice and walk-rounds (/roost/inspection-ready.html#tab=practice).
+     Opened on its own (an old link or bookmark) it goes there, keeping its query and #hash;
+     the tab loads it with ?embed=1 and it runs unchanged. Last standalone version: this file's .bak-b685-20261201 copy. -->
+<script data-b685-guard>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1'){var s=location.search.replace(/^\?/,'');location.replace("/roost/inspection-ready.html"+(s?'?'+s:'')+"#tab=practice"+(location.hash.length>1?'&h='+encodeURIComponent(location.hash.slice(1)):''));}}catch(e){}})();</script>
+<!-- b772 (18 Dec 2026) — Quality and inspection → Practice and walk-rounds. Three small things that feed the evidence
+     cards: how many staff practised inspection questions this month (a head count, never a score), shared
+     observation / walk-round notes (about the room, never a grade of a person), and environment audits (the
+     environment_assessments table, which had no LADN screen before). API: /api/quality. Tokens only, no inline handlers. -->
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="wren-edition" content="admin">
+<title>Practice and walk-rounds — Wren Admin</title>
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script>
+<link rel="stylesheet" href="/css/wren-shell-v2.css">
+<link rel="stylesheet" href="/css/wren-quality.css?v=b772">
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js" defer></script>
+</head>
+<body>
+<div class="v2-page q-wrap">
+  <h1 class="page-title">🚶 Practice and walk-rounds</h1>
+  <p class="q-sub">What leaders see in the rooms, and whether the team has had a go at the questions inspectors ask. Nobody is graded.</p>
+  <div class="q-tabs" role="tablist">
+    <button class="q-tab" role="tab" type="button" data-tab="practice" aria-selected="true">Practice questions</button>
+    <button class="q-tab" role="tab" type="button" data-tab="walk" aria-selected="false">Shared observations</button>
+    <button class="q-tab" role="tab" type="button" data-tab="environment" aria-selected="false">Environment audit</button>
+  </div>
+  <div id="q-msg" role="status" aria-live="polite"></div>
+  <div id="q-view"><div class="q-panel"><p class="q-muted">Loading…</p></div></div>
+</div>
+<script>
+const api = (u, o) => Wren.api(u, o);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+const errOf = e => (e && (e.message || e.error)) || 'Something went wrong.';
+const ukDate = s => { if (!s) return ''; const d = new Date(String(s).length === 10 ? s + 'T12:00:00' : s); return isNaN(d) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); };
+const say = (t, kind) => { $('q-msg').innerHTML = t ? `<div class="q-note ${kind || ''}">${esc(t)}</div>` : ''; };
+const today = () => new Date().toLocaleDateString('en-CA');
+const opts = (list, val, lab, sel) => list.map(x => `<option value="${esc(val(x))}" ${String(val(x)) === String(sel) ? 'selected' : ''}>${esc(lab(x))}</option>`).join('');
+let TAB = 'practice', W = null, E = null;
+
+async function practice() {
+  const d = await api('/api/quality/practice/summary');
+  $('q-view').innerHTML = `<div class="q-panel"><h2>${esc(d.line)}</h2>
+    <p>Staff open <b>Our inspection</b> on the tablet, read a question an inspector might ask, think of their answer, and tap to see what a good answer covers, with this nursery’s own policy and curriculum beside it. ${d.questions} questions across the seven areas.</p>
+    <p class="q-muted">${esc(d.note)} Ofsted does not grade individual staff, and neither does Wren.</p>
+    <table class="q-t"><thead><tr><th>Area</th><th>People who practised it this month</th></tr></thead><tbody>
+    ${d.by_area.map(a => `<tr><td data-k="Area">${esc(a.label)}</td><td data-k="People">${a.people}</td></tr>`).join('')}</tbody></table>
+    <p class="q-muted" style="margin-top:8px">An idea, not a rule: pick one question for the Monday meeting, or ask one at the end of a supervision.</p></div>`;
+}
+
+async function walk() {
+  W = await api('/api/quality/walk-rounds');
+  $('q-view').innerHTML = `<div class="q-panel"><h2>Write up a shared observation</h2>
+    <p class="q-muted">${esc(W.note)} Two minutes: what you saw, what was strong, one next step.</p>
+    <div class="q-grid2">
+      <div><label class="q-label" for="w-date">Date</label><input class="q-in" type="date" id="w-date" value="${today()}" max="${today()}"></div>
+      <div><label class="q-label" for="w-room">Room</label><select class="q-in" id="w-room"><option value="">Whole nursery</option>${opts(W.rooms, r => r.id, r => r.name)}</select></div>
+      <div><label class="q-label" for="w-area">Ofsted area it tells you most about</label><select class="q-in" id="w-area">${opts(W.areas, a => a.key, a => a.label, 'curriculum_teaching')}</select></div>
+      <div><label class="q-label" for="w-curr">Area of learning (if it applies)</label><select class="q-in" id="w-curr"><option value="">None in particular</option>${opts(W.curriculum_areas, a => a, a => a)}</select></div>
+    </div>
+    <label class="q-label" for="w-saw">What I saw</label><textarea class="q-in" id="w-saw" rows="3" maxlength="2000" placeholder="What the children were doing and learning. No names."></textarea>
+    <label class="q-label" for="w-str">What was strong</label><textarea class="q-in" id="w-str" rows="2" maxlength="1000"></textarea>
+    <label class="q-label" for="w-next">One next step</label><input class="q-in" id="w-next" maxlength="600">
+    <div class="q-row" style="margin-top:10px">
+      <label class="q-row" style="gap:8px;min-height:44px"><input type="checkbox" id="w-task" style="width:22px;height:22px"> <span>Put the next step on the task list</span></label>
+      <label class="q-row" style="gap:8px;min-height:44px"><input type="checkbox" id="w-shared" style="width:22px;height:22px"> <span>I walked with a colleague</span></label></div>
+    <div class="q-row" style="margin-top:10px"><button class="q-btn primary" type="button" id="w-save">Save</button></div></div>
+    <div class="q-panel"><h2>Recent walk-rounds</h2>${W.walk_rounds.length ? `<table class="q-t"><thead><tr><th>Date</th><th>Room</th><th>Area</th><th>Saw, strengths and next step</th></tr></thead><tbody>${W.walk_rounds.map(w => `
+      <tr><td data-k="Date">${esc(ukDate(w.walked_on))}<div class="q-muted">${esc(w.walked_by_name || '')}</div></td><td data-k="Room">${esc(w.room || 'Whole nursery')}</td>
+      <td data-k="Area">${esc((W.areas.find(a => a.key === w.area_key) || {}).label || w.area_key)}${w.curriculum_area ? `<div class="q-muted">${esc(w.curriculum_area)}</div>` : ''}</td>
+      <td class="wide" data-k="Notes">${esc(w.saw)}${w.strengths ? `<div><b>Strong:</b> ${esc(w.strengths)}</div>` : ''}${w.next_step ? `<div><b>Next:</b> ${esc(w.next_step)}${w.task_id ? ` <span class="q-pill ok">task #${w.task_id}</span>` : ''}</div>` : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="q-muted">None yet.</p>'}</div>`;
+}
+async function saveWalk() {
+  try {
+    await api('/api/quality/walk-rounds', { method: 'POST', body: { walked_on: $('w-date').value, room_id: $('w-room').value || null, area_key: $('w-area').value, curriculum_area: $('w-curr').value || null,
+      saw: $('w-saw').value, strengths: $('w-str').value, next_step: $('w-next').value, make_task: $('w-task').checked, shared_with: $('w-shared').checked ? 'with a colleague' : 'alone' } });
+    Wren.toast('Saved', 'success'); say(''); await walk();
+  } catch (e) { say(errOf(e), 'bad'); }
+}
+
+function scaleFields() {
+  const s = E.scales.find(x => x.key === $('e-scale').value) || E.scales[0];
+  $('e-scores').innerHTML = s.subscales.map((n, i) => `<div><label class="q-label" for="e-s-${i}">${esc(n)}</label>
+    <input class="q-in" id="e-s-${i}" data-sub="${esc(n)}" type="number" inputmode="decimal" min="1" max="7" step="0.1" placeholder="1 to 7"></div>`).join('');
+}
+async function environment() {
+  E = await api('/api/quality/environment');
+  $('q-view').innerHTML = `<div class="q-panel"><h2>Record an environment audit</h2>
+    <p class="q-muted">${esc(E.scale_note)}</p>
+    <div class="q-grid2">
+      <div><label class="q-label" for="e-date">Date of the audit</label><input class="q-in" type="date" id="e-date" value="${today()}" max="${today()}"></div>
+      <div><label class="q-label" for="e-room">Room</label><select class="q-in" id="e-room">${opts(E.rooms, r => r.id, r => r.name)}</select></div>
+      <div><label class="q-label" for="e-scale">Scale used</label><select class="q-in" id="e-scale">${opts(E.scales, s => s.key, s => s.label)}</select></div>
+    </div>
+    <div class="q-grid2" id="e-scores" style="margin-top:4px"></div>
+    <label class="q-label" for="e-notes">What stood out</label><textarea class="q-in" id="e-notes" rows="2" maxlength="2000"></textarea>
+    <label class="q-label" for="e-next">One thing to change in the room</label><input class="q-in" id="e-next" maxlength="600">
+    <div class="q-row" style="margin-top:10px"><button class="q-btn primary" type="button" id="e-save">Save the audit</button></div></div>
+    <div class="q-panel"><h2>Audits so far</h2>${E.audits.length ? `<table class="q-t"><thead><tr><th>Date</th><th>Room</th><th>Scale</th><th>Average</th><th>Parts, notes and next step</th></tr></thead><tbody>${E.audits.map(a => `
+      <tr><td data-k="Date">${esc(ukDate(a.assessed_at))}<div class="q-muted">${esc(a.assessor_name || '')}</div></td><td data-k="Room">${esc(a.room || '')}</td>
+      <td data-k="Scale">${esc((E.scales.find(s => s.key === a.scale) || {}).label || a.scale)}</td><td data-k="Average"><b>${a.overall_avg == null ? '' : esc(Number(a.overall_avg).toFixed(1))}</b> of 7</td>
+      <td class="wide" data-k="Detail">${Object.entries(a.scores || {}).map(([k, v]) => `${esc(k)} ${esc(v)}`).join(' · ')}${a.notes ? `<div>${esc(a.notes)}</div>` : ''}${a.next_step ? `<div><b>Next:</b> ${esc(a.next_step)}</div>` : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="q-muted">No audit recorded yet.</p>'}</div>`;
+  scaleFields();
+}
+async function saveEnv() {
+  try {
+    const scores = {}; document.querySelectorAll('#e-scores input').forEach(i => { if (i.value !== '') scores[i.dataset.sub] = Number(i.value); });
+    await api('/api/quality/environment', { method: 'POST', body: { scale: $('e-scale').value, room_id: $('e-room').value || null, assessed_at: $('e-date').value, scores, notes: $('e-notes').value, next_step: $('e-next').value } });
+    Wren.toast('Saved', 'success'); say(''); await environment();
+  } catch (e) { say(errOf(e), 'bad'); }
+}
+
+async function show(tab) {
+  TAB = ['practice', 'walk', 'environment'].includes(tab) ? tab : 'practice';
+  document.querySelectorAll('.q-tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === TAB)));
+  say('');
+  try { await ({ practice, walk, environment })[TAB](); try { history.replaceState(null, '', '#' + TAB); } catch (_) {} }
+  catch (e) { $('q-view').innerHTML = `<div class="q-note bad">${esc(errOf(e))}</div>`; }
+}
+document.querySelector('.q-tabs').addEventListener('click', e => { const b = e.target.closest('.q-tab'); if (b) show(b.dataset.tab); });
+$('q-view').addEventListener('click', e => { const t = e.target.closest('button'); if (!t) return; if (t.id === 'w-save') saveWalk(); if (t.id === 'e-save') saveEnv(); });
+$('q-view').addEventListener('change', e => { if (e.target.id === 'e-scale') scaleFields(); });
+document.addEventListener('wren:ready', () => show((location.hash || '').replace('#', '')));
+</script>
+</body>
+</html>

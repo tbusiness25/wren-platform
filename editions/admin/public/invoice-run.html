@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- b771 (18 Dec 2026) — Invoice run: prepare the month's invoices whenever, tick "Ready to send", Wren sends them
+     on the send day (default the 23rd at 08:00). Lives in Money → Families → Invoice run
+     (/roost/money.html#tab=families/run); opened on its own it goes there, like the other Money pages (b685). -->
+<script data-b685-guard>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1'){var s=location.search.replace(/^\?/,'');location.replace("/roost/money.html"+(s?'?'+s:'')+"#tab=families/run");}}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="wren-edition" content="admin">
+<title>Invoice run — Wren Admin</title>
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script>
+<link rel="stylesheet" href="/css/wren-shell-v2.css">
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js" defer></script>
+<style>
+/* b771 — colour tokens only, no bare hex. */
+.ir-wrap{max-width:1080px}
+.ir-panel{background:var(--c-surface);border:1px solid var(--c-border);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.ir-panel h2{font-size:1rem;margin:0 0 8px;color:var(--c-text)}
+.ir-panel p{font-size:.9rem;line-height:1.55;color:var(--c-text);margin:0 0 8px}
+.ir-bar{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}
+.ir-bar label{font-size:.8rem;color:var(--c-muted);font-weight:700;display:flex;flex-direction:column;gap:4px}
+.ir-in{background:var(--c-bg);border:1px solid var(--c-border);color:var(--c-text);border-radius:9px;padding:9px 11px;font-size:.9rem;font-family:inherit;min-height:44px}
+.ir-btn{background:transparent;border:1px solid var(--c-border);color:var(--c-text);border-radius:9px;padding:8px 14px;font-size:.88rem;cursor:pointer;font-family:inherit;min-height:44px;font-weight:600}
+.ir-btn:hover{border-color:var(--c-blue)}
+.ir-btn[disabled]{opacity:.5;cursor:default}
+.ir-btn.sm{min-height:44px;padding:6px 10px;font-size:.8rem}
+.ir-status{border-left:5px solid var(--c-muted)}
+.ir-status.ready{border-left-color:var(--c-green)} .ir-status.held,.ir-status.bad{border-left-color:var(--c-red)} .ir-status.draft{border-left-color:var(--c-amber)} .ir-status.sent{border-left-color:var(--c-blue)}
+.ir-sentence{font-size:1.02rem;font-weight:700;color:var(--c-text);line-height:1.45;margin:0 0 10px}
+.ir-tick{display:flex;gap:12px;align-items:center;border:2px solid var(--c-border);border-radius:12px;padding:12px 14px;cursor:pointer;min-height:56px;background:var(--c-bg)}
+.ir-tick.on{border-color:var(--c-green)}
+.ir-tick input{width:26px;height:26px;flex:0 0 26px;accent-color:var(--c-green)}
+.ir-tick b{font-size:1rem;color:var(--c-text)} .ir-tick span{display:block;font-size:.82rem;color:var(--c-muted);font-weight:400}
+.ir-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:9px;margin:10px 0 0}
+.ir-tile{border:1px solid var(--c-border);border-radius:10px;padding:8px 11px;background:var(--c-bg)}
+.ir-tile .k{font-size:.66rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--c-muted)}
+.ir-tile .v{font-size:1.2rem;font-weight:800;color:var(--c-text);font-variant-numeric:tabular-nums}
+.ir-checks{list-style:none;margin:0;padding:0}
+.ir-checks>li{border-top:1px solid var(--c-border);padding:8px 0}
+.ir-checks>li:first-child{border-top:0}
+.ir-checks summary{cursor:pointer;font-size:.9rem;color:var(--c-text);min-height:28px;display:flex;gap:8px;align-items:baseline}
+.ir-checks .plain{font-size:.9rem;color:var(--c-text);display:flex;gap:8px;align-items:baseline}
+.ir-dot{flex:0 0 auto;font-weight:800;width:1.3em;text-align:center}
+.ir-dot.ok{color:var(--c-green)} .ir-dot.warn{color:var(--c-amber)} .ir-dot.bad{color:var(--c-red)} .ir-dot.info{color:var(--c-blue)}
+.ir-checks ul{margin:6px 0 2px 30px;padding:0;list-style:disc}
+.ir-checks ul li{font-size:.84rem;line-height:1.5;color:var(--c-text)}
+.ir-pill{display:inline-block;font-size:.66rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase;border-radius:999px;padding:3px 9px;border:1px solid currentColor;white-space:nowrap;color:var(--c-muted)}
+.ir-pill.ready,.ir-pill.sent{color:var(--c-green)} .ir-pill.held,.ir-pill.failed{color:var(--c-red)} .ir-pill.held_dev{color:var(--c-blue)} .ir-pill.draft{color:var(--c-amber)}
+table.ir-t{border-collapse:collapse;width:100%;font-size:.86rem}
+table.ir-t th{font-size:.66rem;text-transform:uppercase;letter-spacing:.05em;color:var(--c-muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--c-border)}
+table.ir-t td{padding:8px;border-bottom:1px solid var(--c-border);color:var(--c-text);vertical-align:top}
+table.ir-t .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ir-note{font-size:.8rem;color:var(--c-muted);line-height:1.45;margin-top:3px}
+.ir-note.bad{color:var(--c-red)}
+.ir-warn{border:1px solid var(--c-amber);border-radius:10px;padding:10px 13px;margin:0 0 12px;background:color-mix(in srgb,var(--c-amber) 11%,transparent);font-size:.88rem;line-height:1.5;color:var(--c-text)}
+.ir-warn.red{border-color:var(--c-red);background:color-mix(in srgb,var(--c-red) 9%,transparent)}
+.ir-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:8px 0}
+.ir-form label{font-size:.8rem;color:var(--c-muted);font-weight:700;display:flex;flex-direction:column;gap:4px}
+.ir-check{display:flex!important;flex-direction:row!important;gap:10px;align-items:center;font-size:.9rem!important;color:var(--c-text)!important;font-weight:400!important;min-height:44px}
+.ir-check input{width:22px;height:22px;accent-color:var(--c-blue)}
+.muted{color:var(--c-muted)}
+@media (max-width:640px){
+  table.ir-t thead{display:none}
+  table.ir-t tr{display:block;border-bottom:1px solid var(--c-border);padding:8px 0}
+  table.ir-t td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}
+  table.ir-t td::before{content:attr(data-k);font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--c-muted);flex:0 0 96px;text-align:left}
+  table.ir-t td.wide{display:block} table.ir-t td.wide::before{display:none}
+  table.ir-t .num{text-align:right}
+}
+</style>
+</head>
+<body>
+<div class="v2-page ir-wrap" id="ir-root">
+  <h1 class="page-title">🧾 Invoice run</h1>
+  <p class="muted" style="font-size:.9rem;margin:-4px 0 12px">Prepare the month's invoices whenever you like. Tick them ready. Wren sends them on the send day and tells you if it could not.</p>
+
+  <div class="ir-bar">
+    <label for="ir-month">Invoices for<input class="ir-in" type="month" id="ir-month" aria-label="Billing month"></label>
+    <button class="btn btn-primary" id="ir-prepare" type="button" style="min-height:44px">Prepare invoices</button>
+    <a class="ir-btn" href="/roost/money.html#tab=families/bills" target="_top" style="display:inline-flex;align-items:center;text-decoration:none">Open the Invoices list</a>
+  </div>
+
+  <div id="ir-msg" role="status" aria-live="polite"></div>
+  <div class="ir-panel ir-status" id="ir-status"><p class="muted">Loading…</p></div>
+  <div class="ir-panel" id="ir-checks-panel" hidden><h2>Checks before you tick</h2><ul class="ir-checks" id="ir-checks"></ul></div>
+  <div class="ir-panel" id="ir-bills-panel" hidden><h2 id="ir-bills-h">Bills in this run</h2><div id="ir-bills"></div></div>
+
+  <details class="ir-panel" id="ir-settings">
+    <summary style="cursor:pointer;font-weight:700;min-height:28px">Settings: when Wren sends, and who is told</summary>
+    <div id="ir-settings-body"><p class="muted">Loading…</p></div>
+  </details>
+</div>
+
+<script>
+/* b771 — GET/POST /api/finance/invoice-runs (src/lib/invoice-runs.js). Children by id and initials only. No inline handlers. */
+const api = (u, o) => Wren.api(u, o);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const errOf = e => (e && (e.error || e.message)) || 'Something went wrong. Nothing was sent.';
+const gbp = p => { if (p == null) return '—'; const n = Number(p) / 100; return (n < 0 ? '−' : '') + '£' + Math.abs(n).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+const PLAIN = new URLSearchParams(location.search).get('plain') === '1';   // ids only (used for screenshots)
+const who = c => 'Child ' + esc(c.child_id) + (!PLAIN && c.initials ? ' (' + esc(c.initials) + ')' : '');
+const when = d => d ? new Date(d).toLocaleString('en-GB', { timeZone: 'Europe/London', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+const STATE = { draft: 'Not ticked', ready: 'Ticked', sending: 'Sending', sent: 'Sent', held: 'Held', held_dev: 'Test copy: not sent', failed: 'Not sent', withdrawn: 'Left out' };
+const DOT = { ok: '✓', warn: '!', bad: '✕', info: 'i' };
+let V = null, BUSY = false;
+const $ = id => document.getElementById(id);
+
+function say(text, kind) { $('ir-msg').innerHTML = text ? '<div class="ir-warn' + (kind === 'bad' ? ' red' : '') + '">' + esc(text) + '</div>' : ''; }
+
+function renderStatus() {
+  const box = $('ir-status');
+  if (!V.run) {
+    box.className = 'ir-panel ir-status';
+    box.innerHTML = '<p class="ir-sentence">' + esc(V.period.label) + ' invoices are not prepared yet.</p>'
+      + '<p>Press <b>Prepare invoices</b> to make the drafts. Nothing is sent and families see nothing. Wren would send them on <b>' + esc(V.schedule.words) + '</b> once you tick them ready.</p>'
+      + (V.sent_outside_run ? '<p class="muted">' + V.sent_outside_run + ' invoice(s) for this month have already been sent from the Invoices list. Preparing will only add bills for children who have none.</p>' : '')
+      + (!V.settings.enabled ? '<p class="muted">Automatic sending is switched off in Settings below.</p>' : '');
+    return;
+  }
+  const r = V.run, s = V.summary;
+  box.className = 'ir-panel ir-status ' + (r.status === 'sending' ? 'ready' : r.status);
+  const canTick = V.can_tick && r.status !== 'sending' && !(r.status === 'sent' && !s.draft && !s.held && !s.failed);
+  const on = r.status === 'ready';
+  let h = '<p class="ir-sentence">' + esc(V.sentence) + '</p>';
+  if (r.status !== 'sent' || s.draft || s.held || s.failed) {
+    h += '<label class="ir-tick' + (on ? ' on' : '') + '"><input type="checkbox" id="ir-ready" ' + (on ? 'checked ' : '') + (canTick ? '' : 'disabled ') + 'aria-describedby="ir-ready-d">'
+      + '<div><b>Ready to send</b><span id="ir-ready-d">' + (on
+          ? 'Ticked by ' + esc(r.ready_by_name || 'a manager') + ', ' + esc(when(r.ready_at)) + '. Untick any time before the send.'
+          : (V.can_tick ? 'Tick when you have looked through the checks and the bills below.' : 'Only a manager or the owner can tick this.')) + '</span></div></label>';
+  }
+  h += '<div class="ir-tiles">'
+    + tile('Bills', s.bills) + tile('Total', gbp(s.total_pence)) + tile('Ticked', s.ready) + tile('Not ticked', s.draft)
+    + (s.sent ? tile('Sent', s.sent) : '') + (s.held ? tile('Held', s.held) : '') + (s.failed ? tile('Not sent', s.failed) : '') + (s.held_dev ? tile('Test copy', s.held_dev) : '')
+    + '</div>';
+  h += '<p class="muted" style="font-size:.8rem;margin:10px 0 0">Prepared ' + esc(when(r.prepared_at)) + (r.prepared_by_name ? ' by ' + esc(r.prepared_by_name) : '') + '. Families cannot see a draft.'
+    + (V.dev ? ' This is the test copy of Wren: it never emails a family.' : '') + '</p>';
+  box.innerHTML = h;
+  const cb = $('ir-ready'); if (cb) cb.addEventListener('change', onTick);
+}
+const tile = (k, v) => '<div class="ir-tile"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v) + '</div></div>';
+
+function renderChecks() {
+  const p = $('ir-checks-panel');
+  if (!V.run) { p.hidden = true; return; }
+  p.hidden = false;
+  $('ir-checks').innerHTML = V.checks.map(c => {
+    const dot = '<span class="ir-dot ' + c.level + '" aria-hidden="true">' + DOT[c.level] + '</span>';
+    if (!c.children || !c.children.length) return '<li><div class="plain">' + dot + '<span>' + esc(c.title) + '</span></div></li>';
+    // When every child has the same line, one short list of who; otherwise a line each.
+    const same = c.children.length > 3 && c.children.every(k => k.text === c.children[0].text);
+    const body = same
+      ? '<p style="margin:6px 0 2px 30px;font-size:.84rem;line-height:1.6">' + c.children.map(who).join(', ') + '</p>'
+      : '<ul>' + c.children.map(k => '<li><b>' + who(k) + '</b>: ' + esc(k.text) + '</li>').join('') + '</ul>';
+    return '<li><details' + (c.level === 'bad' && c.children.length <= 12 ? ' open' : '') + '><summary>' + dot + '<span>' + esc(c.title) + '</span></summary>' + body + '</details></li>';
+  }).join('');
+}
+
+function renderBills() {
+  const p = $('ir-bills-panel');
+  if (!V.run || !V.items.length) { p.hidden = true; return; }
+  p.hidden = false;
+  $('ir-bills-h').textContent = 'Bills in this run (' + V.summary.bills + ')';
+  const runTicked = ['ready', 'sent'].includes(V.run.status);
+  $('ir-bills').innerHTML = '<table class="ir-t"><thead><tr><th>Child</th><th>Room</th><th class="num">This bill</th><th class="num">Last month</th><th>State</th><th></th></tr></thead><tbody>'
+    + V.items.slice().sort((a, b) => weight(a) - weight(b)).map(i => {
+      const flags = i.flags.filter(f => (f.level !== 'info' || f.code === 'starter' || f.code === 'leaver') && f.code !== i.note_code);
+      const sl = i.send_log ? '<div class="ir-note">Sent log: email attempt ' + esc(when(i.send_log.started_at)) + (i.send_log.mailed_at ? ', the mail server accepted it ' + esc(when(i.send_log.mailed_at)) : (i.send_log.error ? ', refused: ' + esc(i.send_log.error) : ', no answer recorded')) + '.</div>' : '';
+      const logLink = ['interrupted', 'interrupted_unknown', 'send_failed'].includes(i.note_code) ? '<div class="ir-note"><a href="/invoices.html">Open the Invoices list (the sent log)</a> and check the nursery mailbox Sent folder before ticking this again.</div>' : '';
+      const note = sl + logLink + (i.note ? '<div class="ir-note' + (['held', 'failed'].includes(i.state) || i.note_code === 'edited' ? ' bad' : '') + '">' + esc(i.note) + '</div>' : '')
+        + flags.map(f => '<div class="ir-note' + (f.level === 'bad' ? ' bad' : '') + '">' + esc(f.text) + '</div>').join('');
+      let act = '';
+      if (V.can_tick && i.hand_edited && ['draft', 'ready', 'held', 'failed', 'held_dev'].includes(i.state) && V.run.status !== 'sending') {
+        act += '<button class="ir-btn sm" type="button" data-reprice="' + i.item_id + '">Re-price this bill</button> ';
+      }
+      if (V.can_tick && runTicked && V.run.status !== 'sending') {
+        if (i.state === 'ready') act = '<button class="ir-btn sm" type="button" data-item="' + i.item_id + '" data-ready="0">Leave this one out</button>';
+        else if (['draft', 'held', 'failed'].includes(i.state)) act = '<button class="ir-btn sm" type="button" data-item="' + i.item_id + '" data-ready="1">Tick this bill</button>';
+      }
+      return '<tr><td data-k="Child"><b>' + who(i) + '</b><div class="ir-note">' + esc(i.invoice_number || '') + '</div></td>'
+        + '<td data-k="Room">' + esc(i.room || '—') + '</td>'
+        + '<td class="num" data-k="This bill">' + gbp(i.amount_pence) + '</td>'
+        + '<td class="num" data-k="Last month">' + gbp(i.prev_pence) + '</td>'
+        + '<td data-k="State"><span class="ir-pill ' + i.state + '">' + esc(STATE[i.state] || i.state) + '</span></td>'
+        + '<td class="wide">' + act + note + '</td></tr>';
+    }).join('') + '</tbody></table>';
+}
+
+// Bills that need a look come first: held or not sent, then not ticked with a reason, then anything flagged.
+function weight(i) {
+  if (['held', 'failed'].includes(i.state)) return 0;
+  if (i.state === 'draft' && i.note) return 1;
+  if (i.flags.some(f => f.level === 'bad')) return 2;
+  if (i.flags.some(f => f.level === 'warn')) return 3;
+  return i.state === 'withdrawn' ? 9 : 5;
+}
+
+function renderSettings(d) {
+  const s = d.settings, dis = d.can_edit ? '' : 'disabled ';
+  const chosen = s.alert_staff_ids.length ? s.alert_staff_ids : d.default_staff;
+  $('ir-settings-body').innerHTML =
+    '<label class="ir-check"><input type="checkbox" id="is-on" ' + dis + (s.enabled ? 'checked' : '') + '> Wren sends ticked invoices on the send day, and tells the people below when a month is not ready</label>'
+    + '<div class="ir-form">'
+    + '<label>Send on this day of the month<input class="ir-in" type="number" id="is-day" min="1" max="28" step="1" value="' + esc(s.day) + '" ' + dis + '></label>'
+    + '<label>At this time<input class="ir-in" type="time" id="is-time" value="' + esc(s.time) + '" ' + dis + '></label>'
+    + '</div>'
+    + '<label class="ir-check"><input type="checkbox" id="is-fri" ' + dis + (s.weekend_friday ? 'checked' : '') + '> If the send day is a Saturday or Sunday, send on the Friday before (on unless you switch it off)</label>'
+    + '<p style="margin:12px 0 4px;font-weight:700">Who is told</p>'
+    + '<p class="muted" style="font-size:.82rem">A Wren notification on their phone: 5 days before if the month is not prepared, 2 days and 1 day before if it is not ticked, on the day if nothing was sent (then daily), and a summary once it has gone.</p>'
+    + d.staff.map(m => '<label class="ir-check"><input type="checkbox" class="is-staff" value="' + m.id + '" ' + dis + (chosen.includes(m.id) ? 'checked' : '') + '> ' + esc(PLAIN ? 'Staff ' + m.id : (m.first_name || ('Staff ' + m.id))) + ' <span class="muted">(' + esc(String(m.role).replace('_', ' ')) + ')</span></label>').join('')
+    + (d.can_edit ? '<p style="margin-top:12px"><button class="btn btn-primary" id="is-save" type="button" style="min-height:44px">Save settings</button></p>' : '<p class="muted">Only a manager or the owner can change these.</p>');
+  const b = $('is-save'); if (b) b.addEventListener('click', saveSettings);
+}
+
+async function load() {
+  const ym = $('ir-month').value;
+  try {
+    V = await api('/api/finance/invoice-runs' + (ym ? '?ym=' + encodeURIComponent(ym) : ''));
+    if (!ym) $('ir-month').value = V.period.ym;
+    $('ir-prepare').textContent = V.run ? 'Prepare again' : 'Prepare invoices';
+    $('ir-prepare').disabled = !!(V.run && V.run.status === 'sending');
+    renderStatus(); renderChecks(); renderBills();
+  } catch (e) {
+    $('ir-status').className = 'ir-panel ir-status bad';
+    $('ir-status').innerHTML = '<p>' + esc(errOf(e)) + '</p>';
+    $('ir-checks-panel').hidden = true; $('ir-bills-panel').hidden = true;
+  }
+}
+async function loadSettings() {
+  try { renderSettings(await api('/api/finance/invoice-runs/settings')); }
+  catch (e) { $('ir-settings-body').innerHTML = '<p class="muted">' + esc(errOf(e)) + '</p>'; }
+}
+
+async function onPrepare() {
+  if (BUSY) return;
+  const ym = $('ir-month').value; if (!ym) return;
+  const [y, m] = ym.split('-').map(Number);
+  if (V && V.run) {
+    let q = 'Prepare ' + V.period.label + ' again?\n\nEvery bill that has not been sent is recalculated from today\'s bookings, funding and prices. Bills already sent are not touched.';
+    if (V.summary.hand_edited) q += '\n\n' + V.summary.hand_edited + ' bill(s) you edited by hand are left exactly as you made them. Use "Re-price this bill" on one if you want it recalculated.';
+    if (V.run.status === 'ready') q += '\n\nThe run is ticked. Preparing again unticks it: look through it and tick it again.';
+    if (!window.confirm(q)) return;
+  }
+  BUSY = true; $('ir-prepare').disabled = true; say('Preparing. This takes up to a minute…');
+  try {
+    const r = await api('/api/finance/invoice-runs/prepare', { method: 'POST', body: { year: y, month: m } });
+    const c = r.counts;
+    say('Prepared ' + c.bills + ' bill(s): ' + c.new + ' new, ' + c.repriced + ' recalculated' + (c.changed ? ' (' + c.changed + ' changed)' : '')
+      + (c.withdrawn ? ', ' + c.withdrawn + ' left out' : '') + (c.failed.length ? ', ' + c.failed.length + ' could not be made' : '') + '. Nothing was sent.' + (r.unticked ? ' The run is no longer ticked.' : ''));
+  } catch (e) { say(errOf(e), 'bad'); }
+  BUSY = false; await load();
+}
+
+async function onTick(ev) {
+  const want = ev.target.checked;
+  if (want && V.schedule.passed && !window.confirm('The send time (' + V.schedule.words + ') has passed.\n\nIf you tick now, Wren sends these invoices to families within five minutes.' + (V.dev ? '\n\n(This is the test copy: nothing is emailed.)' : '') + '\n\nTick and send?')) { ev.target.checked = false; return; }
+  ev.target.disabled = true;
+  try {
+    const r = await api('/api/finance/invoice-runs/' + V.run.id + '/ready', { method: 'POST', body: { ready: want } });
+    say(want ? (r.ticked + ' bill(s) ticked ready.' + (r.left && r.left.length ? ' ' + r.left.length + ' could not be ticked: see the note on each one.' : '')) : 'Unticked. Nothing will be sent until you tick again.');
+  } catch (e) { say(errOf(e), 'bad'); }
+  await load();
+}
+
+async function onItem(ev) {
+  const rp = ev.target.closest('button[data-reprice]');
+  if (rp) {
+    if (!window.confirm('Re-price this bill from today\'s bookings, funding and prices?\n\nYour hand edit on it will be lost, and the run will need ticking again.')) return;
+    rp.disabled = true;
+    try { const r = await api('/api/finance/invoice-runs/' + V.run.id + '/items/' + rp.dataset.reprice + '/reprice', { method: 'POST', body: {} }); say('Re-priced.' + (r.untick_note ? ' ' + r.untick_note : '')); }
+    catch (e) { say(errOf(e), 'bad'); }
+    await load(); return;
+  }
+  const b = ev.target.closest('button[data-item]'); if (!b) return;
+  b.disabled = true;
+  try {
+    const r = await api('/api/finance/invoice-runs/' + V.run.id + '/items/' + b.dataset.item + '/ready', { method: 'POST', body: { ready: b.dataset.ready === '1' } });
+    say(b.dataset.ready === '1' ? ('Ticked.' + (r.late ? ' Wren sends it within five minutes.' : '')) : 'Left out. The other bills are not affected.');
+  } catch (e) { say(errOf(e), 'bad'); }
+  await load();
+}
+
+async function saveSettings() {
+  const body = {
+    enabled: $('is-on').checked, day: $('is-day').value, time: $('is-time').value, weekend_friday: $('is-fri').checked,
+    alert_staff_ids: [...document.querySelectorAll('.is-staff:checked')].map(x => Number(x.value)),
+  };
+  try { await api('/api/finance/invoice-runs/settings', { method: 'PUT', body }); Wren.toast('Settings saved', 'success'); await loadSettings(); await load(); }
+  catch (e) { Wren.toast(errOf(e), 'warning'); }
+}
+
+$('ir-prepare').addEventListener('click', onPrepare);
+$('ir-month').addEventListener('change', () => { say(''); load(); });
+$('ir-bills').addEventListener('click', onItem);
+document.addEventListener('wren:ready', () => { load(); loadSettings(); });
+</script>
+</body>
+</html>

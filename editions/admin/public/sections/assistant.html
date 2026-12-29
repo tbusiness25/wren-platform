@@ -1,0 +1,1178 @@
+<!-- Prompt 40 — Native AI assistant (Wren AI). Sovereign chat over local Ollama +
+     the wren-history RAG, with document upload and voice. Replaces dead OpenWebUI.
+     Manager-only (gated by SECTIONS.requiresRole + /api/assistant requireRole). -->
+<div class="v2-section" data-section="assistant">
+<style>
+  /* Fit-to-viewport chat: header + scrollable message list + pinned composer.
+     Height is a dvh fallback here (covers no-JS / first paint) and is then set
+     precisely by fitChat() to absorb the topbar + optional quickbar + padding so
+     the composer never runs off-screen. min-height:0 lets the message list shrink
+     and scroll instead of pushing the composer down. */
+  .asst-wrap{display:flex;flex-direction:column;height:calc(100dvh - var(--topbar-h, 56px) - 30px);min-height:0;max-width:1100px;margin:0 auto}
+  /* Neutralise the shell's full-height min-heights for THIS section only, so the
+     page itself never overflows — only .asst-msgs scrolls. */
+  .v2-section[data-section="assistant"]{min-height:0}
+  #section-content:has(> .v2-section[data-section="assistant"]){min-height:0}
+  /* Slim toolbar only — the SPA topbar already titles this section "Wren AI".
+     (2026-07-27: removed the fragment's own h2/subtitle header — it duplicated the
+     shell chrome and read as a "shell in a shell".) */
+  .asst-head{display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:2px 4px 8px}
+  .asst-dot{width:9px;height:9px;border-radius:50%;background:var(--c-surface-2);display:inline-block;margin-right:5px;vertical-align:middle}
+  .asst-dot.ok{background:var(--c-ok)}.asst-dot.bad{background:var(--c-danger)}
+  .asst-status{font-size:.74rem;color:var(--c-muted)}
+  .asst-clear{background:var(--c-surface-solid);border:1px solid var(--c-border);color:var(--c-muted);border-radius:9px;
+    padding:6px 12px;font-size:.76rem;cursor:pointer;transition:.15s}
+  .asst-clear:hover{border-color:var(--c-blue);color:var(--c-text)}
+  /* messages */
+  .asst-msgs{flex:1;min-height:0;overflow-y:auto;padding:10px 4px;display:flex;flex-direction:column;gap:14px}
+  .asst-row{display:flex;gap:10px;align-items:flex-start;max-width:100%}
+  .asst-row.user{flex-direction:row-reverse}
+  .asst-av{width:32px;height:32px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;
+    font-size:1rem;font-weight:700}
+  .asst-av.ai{background:var(--c-blue);color:var(--c-on-blue)}
+  .asst-av.user{background:var(--c-orange);color:var(--c-on-orange)}
+  .asst-bubble{background:var(--c-surface-solid);border:1px solid var(--c-border);border-radius:14px;padding:11px 14px;font-size:.92rem;
+    line-height:1.55;color:var(--c-text);max-width:min(78%,760px);word-wrap:break-word;overflow-wrap:anywhere}
+  .asst-row.user .asst-bubble{background:var(--c-blue-soft);border-color:var(--c-blue)}
+  .asst-bubble p{margin:0 0 .55em}.asst-bubble p:last-child{margin-bottom:0}
+  .asst-bubble ul,.asst-bubble ol{margin:.3em 0 .6em;padding-left:1.3em}.asst-bubble li{margin:.18em 0}
+  .asst-bubble h3{font-size:.95rem;margin:.4em 0 .3em;color:var(--c-text)}
+  .asst-bubble strong{color:var(--c-text)}
+  .asst-bubble code{background:var(--c-bg);border:1px solid var(--c-border);border-radius:5px;padding:1px 5px;font-size:.85em}
+  .asst-bubble a{color:var(--c-blue)}
+  .asst-srcs{margin-top:9px;padding-top:8px;border-top:1px dashed var(--c-border);font-size:.72rem;color:var(--c-muted)}
+  .asst-srcs b{color:var(--c-text);font-weight:600}
+  .asst-typing{display:inline-flex;gap:4px;padding:2px 0}
+  .asst-typing span{width:7px;height:7px;border-radius:50%;background:var(--c-blue);animation:asstpulse 1.2s infinite ease-in-out}
+  .asst-typing span:nth-child(2){animation-delay:.2s}.asst-typing span:nth-child(3){animation-delay:.4s}
+  @keyframes asstpulse{0%,80%,100%{opacity:.25}40%{opacity:1}}
+  .asst-empty{margin:auto;text-align:center;color:var(--c-muted);max-width:560px;padding:20px}
+  .asst-empty .big{font-size:2.6rem;margin-bottom:8px}
+  .asst-chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:16px}
+  .asst-chip{background:var(--c-surface-solid);border:1px solid var(--c-border);color:var(--c-text);border-radius:99px;padding:8px 14px;
+    font-size:.8rem;cursor:pointer;transition:.15s;text-align:left}
+  .asst-chip:hover{border-color:var(--c-blue);color:var(--c-text)}
+  /* uploaded docs */
+  .asst-docs{display:flex;flex-wrap:wrap;gap:7px;padding:4px;min-height:0}
+  .asst-doc{display:inline-flex;align-items:center;gap:7px;background:var(--c-surface-2);border:1px solid var(--c-border);
+    border-radius:8px;padding:5px 9px;font-size:.74rem;color:var(--c-text)}
+  .asst-doc .x{cursor:pointer;color:var(--c-muted);font-weight:700}.asst-doc .x:hover{color:var(--c-danger)}
+  /* composer */
+  .asst-composer{border:1px solid var(--c-border);background:var(--c-surface-solid);border-radius:14px;padding:8px;margin-top:8px}
+  .asst-composer.drag{border-color:var(--c-blue);background:var(--c-surface-2)}
+  .asst-input{width:100%;background:transparent;border:none;color:var(--c-text);font-size:.92rem;resize:none;
+    outline:none;font-family:inherit;line-height:1.5;max-height:160px;padding:6px 6px 2px}
+  .asst-tools{display:flex;align-items:center;gap:8px;padding:4px 4px 0}
+  .asst-iconbtn{width:38px;height:38px;border-radius:10px;border:1px solid var(--c-border);background:var(--c-bg);color:var(--c-text);
+    cursor:pointer;font-size:1.05rem;display:flex;align-items:center;justify-content:center;transition:.15s;flex-shrink:0}
+  .asst-iconbtn:hover{border-color:var(--c-blue);color:var(--c-text)}
+  .asst-iconbtn:disabled{opacity:.45;cursor:default}
+  .asst-iconbtn.rec{background:var(--c-danger);border-color:var(--c-danger);color:var(--c-on-fill);animation:asstrec 1.1s infinite}
+  @keyframes asstrec{0%,100%{opacity:1}50%{opacity:.55}}
+  .asst-send{margin-left:auto;background:var(--c-orange);border-color:var(--c-orange);color:var(--c-on-orange);font-weight:700}
+  .asst-send:hover{background:#f08a30;border-color:#f08a30;color:#0f172a}
+  .asst-hint{font-size:.68rem;color:var(--c-muted);padding:5px 4px 0}
+  @media(max-width:700px){.asst-wrap{height:calc(100dvh - var(--topbar-h, 56px) - 16px)}.asst-bubble{max-width:84%}}
+</style>
+
+<div class="asst-wrap">
+  <div class="asst-head">
+    <span class="asst-status" id="asst-status" title="Sovereign assistant — local model, on-site data; nothing leaves the premises"><span class="asst-dot" id="asst-dot"></span><span id="asst-status-txt">checking…</span></span>
+    <!-- b547 — added to this head, nothing removed. -->
+    <span class="cw-chip" id="cw-case-chip" hidden></span>
+    <button class="asst-clear" id="cw-open-casework" type="button" title="Staff casework — the record, the case, and ACAS letter drafts">Casework</button>
+    <button class="asst-clear" id="cw-open-readiness" type="button" title="Is Wren ready? Model, retrieval, context and memory — checked now">Readiness</button>
+    <button class="asst-clear" id="cw-open-history" type="button" title="Your saved conversations, searchable">History</button>
+    <!-- b590 — hidden by default; shown by JS only for staff id 1 (tobyOnRoost mirrors this server-side). -->
+    <button class="asst-clear" id="cw-open-decide" type="button" title="Weigh a decision properly, once — children's interests first" hidden>Help me decide</button>
+    <button class="asst-clear" id="asst-clear" type="button">New chat</button>
+  </div>
+
+  <div class="asst-docs" id="asst-docs" hidden></div>
+
+  <div class="asst-msgs" id="asst-msgs">
+    <div class="asst-empty" id="asst-empty">
+      <div class="big">🪺</div>
+      <div style="font-size:1.05rem;color:var(--c-text);font-weight:600">Ask me anything about the nursery</div>
+      <div style="font-size:.84rem;margin-top:6px">I answer from your own data (staffing, occupancy, funding, absence) and
+        anything you upload. Everything runs on your hardware — nothing leaves the premises.</div>
+      <div class="asst-chips" id="asst-chips"></div>
+    </div>
+  </div>
+
+  <div class="asst-composer" id="asst-composer">
+    <textarea class="asst-input" id="asst-input" rows="1" placeholder="Ask a question, or drop a document here…" aria-label="Message"></textarea>
+    <div class="asst-tools">
+      <button class="asst-iconbtn" id="asst-attach" type="button" title="Upload a document (PDF, Word, CSV, text)" aria-label="Upload document">📎</button>
+      <button class="asst-iconbtn" id="asst-mic" type="button" title="Voice — hold a thought, I'll transcribe it" aria-label="Voice input">🎤</button>
+      <input type="file" id="asst-file" accept=".pdf,.docx,.csv,.xlsx,.xls,.txt,.md,.tsv,.json" hidden>
+      <button class="asst-iconbtn asst-send" id="asst-send" type="button" title="Send" aria-label="Send">➤</button>
+    </div>
+    <div class="asst-hint">Enter to send · Shift+Enter for a new line · drag a file onto the box to add it</div>
+  </div>
+</div>
+
+<script>
+(function(){
+  // ── session id (per browser session) ──
+  var SKEY='wren.assistant.session';
+  var sessionId = sessionStorage.getItem(SKEY);
+  if(!sessionId){ sessionId = 'asst-' + Math.random().toString(36).slice(2) + '-' + (window.performance?Math.round(performance.now()):Date.now()%100000); sessionStorage.setItem(SKEY, sessionId); }
+
+  var token = (window.Wren && Wren.getToken && Wren.getToken()) || sessionStorage.getItem('wrenToken') || '';
+  // b547 — the one piece of state the chat and the casework panel share: which case this
+  // conversation is pinned to, and which saved conversation it IS. Both are set by the
+  // panel and read by sendMessage; nothing else crosses between them.
+  var CWSTATE = (window.__wrenCasework = window.__wrenCasework || { case_id:null, conversation_id:null });
+  var history = [];          // {role, content}
+  var busy = false;
+  var mediaRecorder=null, recChunks=[], recStream=null;
+
+  var $msgs=document.getElementById('asst-msgs');
+  var $empty=document.getElementById('asst-empty');
+  var $input=document.getElementById('asst-input');
+  var $send=document.getElementById('asst-send');
+  var $mic=document.getElementById('asst-mic');
+  var $attach=document.getElementById('asst-attach');
+  var $file=document.getElementById('asst-file');
+  var $composer=document.getElementById('asst-composer');
+  var $docs=document.getElementById('asst-docs');
+  var $clear=document.getElementById('asst-clear');
+
+  function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+  function toast(m,t){ if(window.Wren&&Wren.toast)Wren.toast(m,t||'info'); else if(t==='error')alert(m); }
+  function scrollDown(){ $msgs.scrollTop=$msgs.scrollHeight; }
+  function b64ToUtf8(b64){ try{ return decodeURIComponent(Array.prototype.map.call(atob(b64),function(c){return '%'+('00'+c.charCodeAt(0).toString(16)).slice(-2);}).join('')); }catch(e){ return ''; } }
+
+  // ── tiny, safe markdown → html (escape first) ──
+  function md(text){
+    var s=esc(text);
+    s=s.replace(/```([\s\S]*?)```/g,function(_,c){return '<pre style="white-space:pre-wrap;background:var(--c-bg);border:1px solid var(--c-border);border-radius:8px;padding:8px;font-size:.82em;overflow:auto">'+c+'</pre>';});
+    s=s.replace(/`([^`]+)`/g,'<code>$1</code>');
+    s=s.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
+    s=s.replace(/(^|[^*])\*([^*\n]+)\*/g,'$1<em>$2</em>');
+    s=s.replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
+    // block build: headings, lists, paragraphs
+    var lines=s.split('\n'), out=[], list=null;
+    function closeList(){ if(list){ out.push('</'+list+'>'); list=null; } }
+    for(var i=0;i<lines.length;i++){
+      var ln=lines[i];
+      var h=ln.match(/^\s*#{1,4}\s+(.*)$/);
+      var ul=ln.match(/^\s*[-*•]\s+(.*)$/);
+      var ol=ln.match(/^\s*\d+[.)]\s+(.*)$/);
+      if(h){ closeList(); out.push('<h3>'+h[1]+'</h3>'); }
+      else if(ul){ if(list!=='ul'){closeList();out.push('<ul>');list='ul';} out.push('<li>'+ul[1]+'</li>'); }
+      else if(ol){ if(list!=='ol'){closeList();out.push('<ol>');list='ol';} out.push('<li>'+ol[1]+'</li>'); }
+      else if(ln.trim()===''){ closeList(); }
+      else { closeList(); out.push('<p>'+ln+'</p>'); }
+    }
+    closeList();
+    return out.join('');
+  }
+
+  function addRow(role){
+    if($empty){ $empty.remove(); $empty=null; }
+    var row=document.createElement('div'); row.className='asst-row '+role;
+    var av=document.createElement('div'); av.className='asst-av '+(role==='user'?'user':'ai'); av.textContent=role==='user'?'T':'🪺';
+    var bub=document.createElement('div'); bub.className='asst-bubble';
+    row.appendChild(av); row.appendChild(bub); $msgs.appendChild(row); scrollDown();
+    return bub;
+  }
+
+  function renderSources(bub, sources){
+    if(!sources||!sources.length) return;
+    var d=document.createElement('div'); d.className='asst-srcs';
+    d.innerHTML='<b>Sources:</b> '+sources.map(esc).join(' · ');
+    bub.appendChild(d);
+  }
+
+  // ── send a message (streaming) ──
+  async function sendMessage(text){
+    text=(text==null?$input.value:text).trim();
+    if(!text||busy) return;
+    busy=true; $send.disabled=true;
+    addRow('user').textContent=text;
+    history.push({role:'user',content:text});
+    $input.value=''; autoGrow();
+
+    var bub=addRow('ai');
+    var typing=document.createElement('div'); typing.className='asst-typing';
+    typing.innerHTML='<span></span><span></span><span></span>'; bub.appendChild(typing);
+
+    var meta=null, full='';
+    try{
+      var resp=await fetch('/api/assistant/chat',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},
+        // b547 — the pinned case and the saved conversation travel with every turn, so
+        // the server can ground on the case's pinned facts and keep the thread.
+        body:JSON.stringify({message:text,history:history.slice(0,-1),session_id:sessionId,stream:true,
+          case_id:CWSTATE.case_id||undefined, conversation_id:CWSTATE.conversation_id||undefined})
+      });
+      if(resp.status===401){ toast('Session expired — please sign in again','error'); if(window.Wren&&Wren.logout)Wren.logout(); return; }
+      var mb=resp.headers.get('X-Assistant-Meta-B64');
+      if(mb){ try{ meta=JSON.parse(b64ToUtf8(mb)); }catch(e){} }
+      if(meta&&meta.conversation_id){ CWSTATE.conversation_id=meta.conversation_id; if(CWSTATE.onConversation)CWSTATE.onConversation(meta.conversation_id); }
+      if(!resp.ok || !resp.body){ var j=await resp.json().catch(function(){return{};}); throw new Error(j.error||('HTTP '+resp.status)); }
+      var reader=resp.body.getReader(), dec=new TextDecoder();
+      while(true){
+        var r=await reader.read(); if(r.done) break;
+        full+=dec.decode(r.value,{stream:true});
+        bub.innerHTML=md(full);
+        scrollDown();
+      }
+      if(!full.trim()){ bub.textContent='(no response)'; }
+      else { bub.innerHTML=md(full); renderSources(bub, meta&&meta.sources); }
+      history.push({role:'assistant',content:full});
+    }catch(e){
+      bub.innerHTML='<span style="color:var(--c-danger)">⚠ '+esc(e.message||'AI unavailable')+'</span>';
+    }finally{
+      busy=false; $send.disabled=false; $input.focus(); scrollDown();
+    }
+  }
+
+  // ── document upload ──
+  async function uploadFile(file){
+    if(!file) return;
+    if(file.size>15*1024*1024){ toast('File too large (max 15 MB)','error'); return; }
+    var pill=document.createElement('span'); pill.className='asst-doc';
+    pill.innerHTML='⏳ '+esc(file.name)+' …';
+    $docs.hidden=false; $docs.appendChild(pill);
+    try{
+      var fd=new FormData(); fd.append('session_id',sessionId); fd.append('file',file);
+      var r=await fetch('/api/assistant/upload',{method:'POST',headers:{'Authorization':'Bearer '+token},body:fd});
+      var j=await r.json();
+      if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
+      pill.remove();
+      addDocPill(j.doc_id, j.filename, j.chunks);
+      toast('Added “'+j.filename+'” ('+j.chunks+' chunk'+(j.chunks===1?'':'s')+') — ask me about it','success');
+    }catch(e){ pill.remove(); toast('Upload failed: '+(e.message||'error'),'error'); }
+  }
+
+  function addDocPill(docId, name, chunks){
+    $docs.hidden=false;
+    var pill=document.createElement('span'); pill.className='asst-doc'; pill.dataset.doc=docId;
+    pill.innerHTML='📎 '+esc(name)+' <span class="x" title="remove">✕</span>';
+    pill.querySelector('.x').addEventListener('click',function(){ removeDoc(docId, pill); });
+    $docs.appendChild(pill);
+  }
+
+  async function removeDoc(docId, pill){
+    // Clearing one doc = clear the whole session collection then re-list (simple + safe).
+    pill.remove();
+    try{ await fetch('/api/assistant/docs/'+encodeURIComponent(sessionId),{method:'DELETE',headers:{'Authorization':'Bearer '+token}}); }catch(e){}
+    $docs.innerHTML=''; $docs.hidden=true;
+    await loadDocs();
+    toast('Cleared uploaded documents','info');
+  }
+
+  async function loadDocs(){
+    try{
+      var r=await fetch('/api/assistant/docs?session_id='+encodeURIComponent(sessionId),{headers:{'Authorization':'Bearer '+token}});
+      var j=await r.json();
+      $docs.innerHTML='';
+      if(j.docs&&j.docs.length){ j.docs.forEach(function(d){ addDocPill(d.doc_id,d.filename,d.chunks); }); $docs.hidden=false; }
+      else { $docs.hidden=true; }
+    }catch(e){}
+  }
+
+  // ── voice (MediaRecorder → /api/transcribe, the same path the EY mic uses) ──
+  async function toggleMic(){
+    if(mediaRecorder && mediaRecorder.state==='recording'){ mediaRecorder.stop(); return; }
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ toast('Microphone not available in this browser','error'); return; }
+    try{
+      recStream=await navigator.mediaDevices.getUserMedia({audio:true});
+    }catch(e){ toast('Microphone permission denied','error'); return; }
+    recChunks=[];
+    try{ mediaRecorder=new MediaRecorder(recStream); }
+    catch(e){ toast('Recording not supported here','error'); recStream.getTracks().forEach(function(t){t.stop();}); return; }
+    mediaRecorder.ondataavailable=function(e){ if(e.data&&e.data.size) recChunks.push(e.data); };
+    mediaRecorder.onstop=async function(){
+      $mic.classList.remove('rec'); $mic.textContent='🎤';
+      if(recStream){ recStream.getTracks().forEach(function(t){t.stop();}); recStream=null; }
+      if(!recChunks.length){ toast('No audio captured','error'); return; }
+      var blob=new Blob(recChunks,{type:'audio/webm'});
+      $mic.disabled=true; $mic.textContent='…';
+      try{
+        var fd=new FormData(); fd.append('audio',blob,'recording.webm'); fd.append('context','assistant');
+        var r=await fetch('/api/transcribe',{method:'POST',headers:{'Authorization':'Bearer '+token},body:fd});
+        var j=await r.json();
+        if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
+        if(j.text){ $input.value=($input.value?$input.value+' ':'')+j.text; autoGrow(); $input.focus(); }
+        else toast('Could not hear anything — try again','error');
+      }catch(e){ toast('Transcription failed: '+(e.message||'error'),'error'); }
+      finally{ $mic.disabled=false; $mic.textContent='🎤'; }
+    };
+    mediaRecorder.start();
+    $mic.classList.add('rec'); $mic.textContent='⏹';
+    toast('Recording… tap again to stop','info',2000);
+  }
+
+  // ── composer behaviour ──
+  function autoGrow(){ $input.style.height='auto'; $input.style.height=Math.min($input.scrollHeight,160)+'px'; }
+  $input.addEventListener('input',autoGrow);
+  $input.addEventListener('keydown',function(e){ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); sendMessage(); } });
+  $send.addEventListener('click',function(){ sendMessage(); });
+  $mic.addEventListener('click',toggleMic);
+  $attach.addEventListener('click',function(){ $file.click(); });
+  $file.addEventListener('change',function(){ if($file.files&&$file.files[0]) uploadFile($file.files[0]); $file.value=''; });
+  $clear.addEventListener('click',function(){
+    history=[]; $msgs.innerHTML='';
+    CWSTATE.conversation_id=null; if(CWSTATE.onConversation)CWSTATE.onConversation(null);
+    var e=document.createElement('div'); e.className='asst-empty';
+    e.innerHTML='<div class="big">🪺</div><div style="font-size:1.05rem;color:var(--c-text);font-weight:600">New conversation</div><div style="font-size:.84rem;margin-top:6px">Uploaded documents stay attached until you remove them.</div>';
+    $msgs.appendChild(e); $empty=e;
+  });
+
+  // drag & drop onto composer
+  ['dragenter','dragover'].forEach(function(ev){ $composer.addEventListener(ev,function(e){ e.preventDefault(); $composer.classList.add('drag'); }); });
+  ['dragleave','drop'].forEach(function(ev){ $composer.addEventListener(ev,function(e){ e.preventDefault(); if(ev==='dragleave'&&$composer.contains(e.relatedTarget))return; $composer.classList.remove('drag'); }); });
+  $composer.addEventListener('drop',function(e){ if(e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]); });
+
+  // suggested prompt chips
+  var CHIPS=[
+    'How does our staffing compare to ratio across the week?',
+    'Which days are we most over-staffed?',
+    'Summarise our staff absence pattern this term.',
+    'What occupancy do we have room to grow into?'
+  ];
+  var $chips=document.getElementById('asst-chips');
+  if($chips){ CHIPS.forEach(function(c){ var b=document.createElement('button'); b.type='button'; b.className='asst-chip'; b.textContent=c; b.addEventListener('click',function(){ sendMessage(c); }); $chips.appendChild(b); }); }
+  (function(){
+    var me=(window.Wren&&Wren.user)||null;
+    if(!(me&&Number(me.id)===1)||!$chips) return;
+    var b=document.createElement('button'); b.type='button'; b.className='asst-chip';
+    b.textContent='Help me decide something — children’s interests first';
+    b.addEventListener('click',function(){ var h=document.getElementById('cw-open-decide'); if(h) h.click(); });
+    $chips.appendChild(b);
+  })();
+
+  // status dot
+  (async function(){
+    try{
+      var r=await fetch('/api/assistant/health',{headers:{'Authorization':'Bearer '+token}});
+      var j=await r.json();
+      var dot=document.getElementById('asst-dot'), txt=document.getElementById('asst-status-txt');
+      var ok=j.ollama&&j.qdrant;
+      dot.className='asst-dot '+(ok?'ok':(j.ollama?'':'bad'));
+      txt.textContent = ok ? (j.model||'ready') : (j.ollama?'history index offline':'AI offline');
+    }catch(e){ var d=document.getElementById('asst-dot'); if(d)d.className='asst-dot bad'; var t=document.getElementById('asst-status-txt'); if(t)t.textContent='offline'; }
+  })();
+
+  // ── fit the chat to the visible viewport ──────────────────────────────────
+  // Measures the wrap's real top (absorbs topbar + optional quickbar + padding,
+  // whatever the shell currently shows) and sizes it to reach the viewport bottom
+  // with a small gap — so the composer is always pinned on-screen and only the
+  // message list scrolls. Re-runs on resize and after late shell layout settles.
+  var $wrap=document.querySelector('.asst-wrap');
+  function fitChat(){
+    if(!$wrap||!$wrap.isConnected) return;
+    var top=$wrap.getBoundingClientRect().top; if(top<0) top=0;
+    var h=window.innerHeight - top - 14;          // 14px breathing room at the bottom
+    if(h>240) $wrap.style.height=h+'px';
+  }
+  fitChat();
+  requestAnimationFrame(fitChat);
+  setTimeout(fitChat,200);
+  window.addEventListener('resize',fitChat);
+  if(window.visualViewport) window.visualViewport.addEventListener('resize',fitChat);
+
+  loadDocs();
+  setTimeout(function(){ $input.focus(); },120);
+
+  // b547 — everything the casework panel needs from the chat, in one place, so the two
+  // scripts share a seam rather than reaching into each other's internals.
+  window.__wrenAsst = {
+    token: token,
+    get sessionId(){ return sessionId; },
+    state: CWSTATE,
+    send: function(t){ return sendMessage(t); },
+    newChat: function(){ $clear.click(); },
+    addRow: addRow, md: md, esc: esc, toast: toast,
+    setHistory: function(h){ history = Array.isArray(h) ? h : []; },
+    clearMessages: function(){ $msgs.innerHTML=''; if($empty){ $empty=null; } },
+    renderSources: renderSources,
+    fit: fitChat,
+  };
+  document.dispatchEvent(new CustomEvent('wren:assistant-ready'));
+})();
+</script>
+
+<!-- ══════════════════════════════════════════════════════════════════════════
+     b547 (2026-11-02) — READINESS + CASEWORK + HISTORY, as one slide-over.
+
+     Why a slide-over and not tabs: the chat IS the product here ("I'd much rather
+     do it in Wren's AI chat"). Tabs would make the record a destination you leave
+     the conversation for; a panel keeps the conversation on screen behind it, so
+     a dossier figure and the question about it are visible at the same time.
+
+     THEME: every colour below is a var(--c-*) token from /css/wren-tokens.css, so
+     the panel follows Roost's light and dark palettes. (The chat above it predates
+     the token vocabulary and is still literal dark hex — not rewritten here, which
+     would be a second build's worth of risk for no behaviour change.)
+     ══════════════════════════════════════════════════════════════════════════ -->
+<style>
+  /* b547 — three buttons were ADDED to .asst-head, which has no flex-wrap, and the head
+     then measured 435px on a 390px screen (the pre-b547 head fitted exactly at 390).
+     Overridden here rather than by editing the rule above, so the original is untouched. */
+  .asst-head{flex-wrap:wrap;row-gap:6px}
+  @media(max-width:620px){
+    .asst-head{justify-content:flex-start}
+    .asst-head .asst-clear{padding:6px 9px;font-size:.71rem}
+    .asst-head .asst-status{flex:1 0 100%}
+  }
+  .cw-chip{display:inline-flex;align-items:center;gap:6px;font-size:.72rem;padding:4px 9px;border-radius:99px;
+    background:var(--c-orange-soft,rgba(224,120,32,.14));border:1px solid var(--c-orange);color:var(--c-orange)}
+  .cw-chip .x{cursor:pointer;font-weight:700;opacity:.8}.cw-chip .x:hover{opacity:1}
+  /* The panel itself */
+  .cw-scrim{position:fixed;inset:0;background:var(--c-scrim,rgba(0,0,0,.6));z-index:900;display:none}
+  .cw-scrim.open{display:block}
+  .cw-panel{position:fixed;top:0;right:0;bottom:0;width:min(560px,100vw);z-index:901;
+    background:var(--c-surface-solid,var(--c-card));border-left:1px solid var(--c-border);
+    display:none;flex-direction:column;box-shadow:-18px 0 50px rgba(0,0,0,.35)}
+  .cw-panel.open{display:flex}
+  .cw-top{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--c-border);flex-shrink:0}
+  .cw-top h3{margin:0;font-size:1rem;color:var(--c-text);font-weight:700;flex:1}
+  .cw-x{background:transparent;border:1px solid var(--c-border);color:var(--c-muted);border-radius:9px;
+    width:32px;height:32px;cursor:pointer;font-size:1rem;line-height:1}
+  .cw-x:hover{border-color:var(--c-border-strong);color:var(--c-text)}
+  .cw-tabs{display:flex;gap:4px;padding:8px 10px 0;flex-shrink:0;border-bottom:1px solid var(--c-border)}
+  .cw-tab{background:transparent;border:none;border-bottom:2px solid transparent;color:var(--c-muted);
+    padding:8px 12px;font-size:.82rem;cursor:pointer;font-family:inherit}
+  .cw-tab[aria-selected="true"]{color:var(--c-text);border-bottom-color:var(--c-orange);font-weight:600}
+  .cw-body{flex:1;min-height:0;overflow-y:auto;padding:14px;color:var(--c-text);font-size:.86rem;line-height:1.5}
+  .cw-body h4{margin:16px 0 7px;font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;color:var(--c-muted);font-weight:700}
+  .cw-body h4:first-child{margin-top:0}
+  .cw-card{border:1px solid var(--c-border);border-radius:11px;padding:10px 12px;margin-bottom:9px;background:var(--c-surface-2,var(--c-surface))}
+  .cw-card.stop{border-color:var(--c-danger);background:var(--c-danger-soft,rgba(248,113,113,.10))}
+  .cw-card.care{border-color:var(--c-warn);background:var(--c-warn-soft,rgba(251,191,36,.10))}
+  .cw-row{display:flex;gap:9px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--c-border)}
+  .cw-row:last-child{border-bottom:none}
+  .cw-dot{width:9px;height:9px;border-radius:50%;flex-shrink:0;margin-top:6px;background:var(--c-muted)}
+  .cw-dot.green{background:var(--c-ok)}.cw-dot.amber{background:var(--c-warn)}.cw-dot.red{background:var(--c-danger)}
+  .cw-lbl{font-weight:600;color:var(--c-text)}
+  .cw-det{color:var(--c-muted);font-size:.79rem;margin-top:2px}
+  .cw-fix{margin-top:4px;font-size:.74rem;color:var(--c-text)}
+  .cw-fix code{background:var(--c-bg);border:1px solid var(--c-border);border-radius:5px;padding:1px 5px;
+    font-size:.95em;word-break:break-all}
+  .cw-btn{background:var(--c-blue);color:var(--c-on-blue);border:none;border-radius:9px;padding:8px 13px;
+    font-size:.8rem;cursor:pointer;font-family:inherit;font-weight:600}
+  .cw-btn:hover{background:var(--c-blue-dark)}
+  .cw-btn:disabled{opacity:.5;cursor:default}
+  .cw-btn.ghost{background:transparent;color:var(--c-text);border:1px solid var(--c-border-strong,var(--c-border));font-weight:500}
+  .cw-btn.ghost:hover{background:var(--c-blue-soft,rgba(91,143,255,.12))}
+  .cw-btn.warn{background:var(--c-orange);color:var(--c-on-orange)}
+  .cw-btn.sm{padding:5px 9px;font-size:.74rem}
+  .cw-btns{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}
+  .cw-in,.cw-ta,.cw-sel{width:100%;background:var(--c-bg);border:1px solid var(--c-border);color:var(--c-text);
+    border-radius:9px;padding:8px 10px;font-size:.84rem;font-family:inherit;box-sizing:border-box}
+  .cw-ta{min-height:300px;resize:vertical;line-height:1.55;font-size:.82rem}
+  .cw-in:focus,.cw-ta:focus,.cw-sel:focus{outline:2px solid var(--c-focus,var(--c-blue));outline-offset:1px}
+  .cw-lab{display:block;font-size:.74rem;color:var(--c-muted);margin:9px 0 3px}
+  .cw-pill{display:inline-block;font-size:.69rem;padding:2px 7px;border-radius:99px;border:1px solid var(--c-border);
+    color:var(--c-muted);margin-right:5px}
+  .cw-pill.live{border-color:var(--c-ok);color:var(--c-ok)}
+  .cw-pill.gone{border-color:var(--c-border-strong,var(--c-border));color:var(--c-muted);text-decoration:line-through}
+  .cw-pill.open{border-color:var(--c-orange);color:var(--c-orange)}
+  .cw-pick{display:block;width:100%;text-align:left;background:var(--c-surface-2,var(--c-surface));
+    border:1px solid var(--c-border);border-radius:9px;padding:9px 11px;margin-bottom:6px;cursor:pointer;
+    color:var(--c-text);font-size:.84rem;font-family:inherit}
+  .cw-pick:hover{border-color:var(--c-blue)}
+  .cw-muted{color:var(--c-muted)}
+  .cw-note{font-size:.76rem;color:var(--c-muted);border-left:2px solid var(--c-border-strong,var(--c-border));
+    padding-left:9px;margin-top:6px}
+  /* Table names are long and have no spaces to break on. */
+  .cw-src{font-size:.7rem;color:var(--c-muted);margin-top:3px;overflow-wrap:anywhere}
+  .cw-card,.cw-body{min-width:0}
+  .cw-det,.cw-note,.cw-lbl{overflow-wrap:anywhere}
+  /* minmax(0,…), not auto/1fr: a grid item's default min-width is auto, so one long value
+     (the unfair-dismissal block serialises to a long line) pushed the grid 392px wide
+     inside a 335px card and the whole panel scrolled sideways at 390px. */
+  .cw-kv{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:3px 10px;font-size:.79rem;margin-top:5px}
+  .cw-kv dt{color:var(--c-muted);min-width:0;overflow-wrap:anywhere}
+  .cw-kv dd{margin:0;color:var(--c-text);min-width:0;overflow-wrap:anywhere}
+  .cw-tablewrap{overflow-x:auto;margin-top:7px}
+  .cw-t{width:100%;border-collapse:collapse;font-size:.76rem}
+  .cw-t th{text-align:left;color:var(--c-muted);font-weight:600;padding:4px 7px;border-bottom:1px solid var(--c-border);white-space:nowrap}
+  .cw-t td{padding:4px 7px;border-bottom:1px solid var(--c-border);color:var(--c-text)}
+  .cw-err{border:1px solid var(--c-danger);background:var(--c-danger-soft,rgba(248,113,113,.10));
+    border-radius:9px;padding:9px 11px;margin:8px 0;font-size:.8rem;color:var(--c-text)}
+  .cw-spin{color:var(--c-muted);font-size:.8rem;padding:14px 0}
+  @media(max-width:700px){.cw-panel{width:100vw}.cw-ta{min-height:220px}}
+</style>
+
+<div class="cw-scrim" id="cw-scrim"></div>
+<aside class="cw-panel" id="cw-panel" role="dialog" aria-modal="true" aria-labelledby="cw-title">
+  <div class="cw-top">
+    <h3 id="cw-title">Casework</h3>
+    <button class="cw-x" id="cw-close" type="button" aria-label="Close">✕</button>
+  </div>
+  <div class="cw-tabs" role="tablist">
+    <button class="cw-tab" role="tab" data-cwtab="casework"  aria-selected="true">Casework</button>
+    <button class="cw-tab" role="tab" data-cwtab="readiness" aria-selected="false">Readiness</button>
+    <button class="cw-tab" role="tab" data-cwtab="history"   aria-selected="false">History</button>
+    <button class="cw-tab" role="tab" data-cwtab="decide"    aria-selected="false" id="cw-tab-decide" hidden>Decide</button>
+  </div>
+  <div class="cw-body" id="cw-body"></div>
+</aside>
+
+<script>
+/* b547 — the casework panel. Own IIFE, own state; it talks to the chat only through
+   window.__wrenAsst (set at the end of the chat script above) and to the server through
+   /api/casework and /api/assistant. */
+(function(){
+  var A = null;                                  // window.__wrenAsst, once it exists
+  var $panel=document.getElementById('cw-panel'), $scrim=document.getElementById('cw-scrim'),
+      $body=document.getElementById('cw-body'), $title=document.getElementById('cw-title');
+  if(!$panel) return;
+  var tab='casework';
+  var V = { staff:null, dossier:null, cases:null, caseId:null, caseData:null, letter:null, meta:null,
+            decideQuestion:null, decideAnswer:null };
+
+  function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+  function tok(){ return (A&&A.token) || (window.Wren&&Wren.getToken&&Wren.getToken()) || sessionStorage.getItem('wrenToken') || ''; }
+  function toast(m,t){ if(A&&A.toast) A.toast(m,t); else if(window.Wren&&Wren.toast) Wren.toast(m,t||'info'); }
+  function state(){ return (window.__wrenCasework = window.__wrenCasework || {case_id:null,conversation_id:null}); }
+
+  async function api(path, opts){
+    var o = opts||{};
+    var r = await fetch(path, {
+      method:o.method||'GET',
+      headers: Object.assign({'Authorization':'Bearer '+tok()}, o.body?{'Content-Type':'application/json'}:{}),
+      body: o.body?JSON.stringify(o.body):undefined
+    });
+    var txt = await r.text();
+    var j = null; try{ j = txt?JSON.parse(txt):null; }catch(e){ j = {error:txt.slice(0,300)}; }
+    if(!r.ok){ var e = new Error((j&&(j.message||j.error))||('HTTP '+r.status)); e.status=r.status; e.payload=j; throw e; }
+    return j;
+  }
+
+  function spin(msg){ $body.innerHTML='<div class="cw-spin">'+esc(msg||'Loading…')+'</div>'; }
+  function fail(e){ $body.innerHTML='<div class="cw-err"><b>Could not load.</b><br>'+esc(e.message||'error')+'</div>'; }
+
+  // ── open / close ───────────────────────────────────────────────────────────
+  function open(which){
+    tab = which||tab;
+    $panel.classList.add('open'); $scrim.classList.add('open');
+    [].forEach.call($panel.querySelectorAll('.cw-tab'), function(b){
+      b.setAttribute('aria-selected', String(b.dataset.cwtab===tab));
+    });
+    render();
+  }
+  function close(){ $panel.classList.remove('open'); $scrim.classList.remove('open'); }
+  $scrim.addEventListener('click', close);
+  document.getElementById('cw-close').addEventListener('click', close);
+  document.addEventListener('keydown', function(e){ if(e.key==='Escape' && $panel.classList.contains('open')) close(); });
+  [].forEach.call($panel.querySelectorAll('.cw-tab'), function(b){
+    b.addEventListener('click', function(){ open(b.dataset.cwtab); });
+  });
+
+  function render(){
+    if(tab==='readiness'){ $title.textContent='Is Wren ready?'; return renderReadiness(); }
+    if(tab==='history'){   $title.textContent='Your conversations'; return renderHistory(); }
+    if(tab==='decide'){    $title.textContent='Help me decide'; return renderDecide(); }
+    $title.textContent='Staff casework';
+    if(V.letter) return renderLetter();
+    if(V.caseId) return renderCase();
+    if(V.staff)  return renderStaff();
+    return renderSearch();
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // READINESS
+  // ══════════════════════════════════════════════════════════════════════════
+  async function renderReadiness(){
+    spin('Checking the model, the retrieval, the context sources and the memory…');
+    var d; try{ d = await api('/api/assistant/readiness'); }catch(e){ return fail(e); }
+    var groups = {};
+    (d.lines||[]).forEach(function(l){ (groups[l.group]=groups[l.group]||[]).push(l); });
+    var h = '<div class="cw-card '+(d.overall==='red'?'stop':d.overall==='amber'?'care':'')+'">'
+      + '<div class="cw-lbl">'+({green:'Ready',amber:'Usable',red:'Not ready'}[d.overall]||d.overall)+'</div>'
+      + '<div class="cw-det">'+esc(d.headline||'')+'</div>'
+      + '<div class="cw-src">'+d.counts.green+' green · '+d.counts.amber+' amber · '+d.counts.red+' red'
+      + ' · checked '+esc(String(d.as_of||'').slice(11,16))+'</div></div>';
+    Object.keys(groups).forEach(function(g){
+      h += '<h4>'+esc(g)+'</h4>';
+      groups[g].forEach(function(l){
+        h += '<div class="cw-row"><span class="cw-dot '+esc(l.status)+'"></span><div>'
+          + '<div class="cw-lbl">'+esc(l.label)+'</div>'
+          + '<div class="cw-det">'+esc(l.detail)+'</div>'
+          + (l.fix?'<div class="cw-fix">Fix: <code>'+esc(l.fix)+'</code></div>':'')
+          + '</div></div>';
+      });
+    });
+    h += '<div class="cw-btns"><button class="cw-btn ghost" id="cw-re">Check again</button></div>';
+    $body.innerHTML = h;
+    document.getElementById('cw-re').addEventListener('click', renderReadiness);
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // CASEWORK — find a person
+  // ══════════════════════════════════════════════════════════════════════════
+  function renderSearch(){
+    $body.innerHTML =
+      '<p class="cw-muted" style="margin-top:0">Everything you open here is one colleague’s employment record. '
+      + 'It never leaves the building, it is answered by the model on your own hardware, and every view is logged '
+      + 'against the person it is about.</p>'
+      + '<label class="cw-lab" for="cw-q">Who is this about?</label>'
+      + '<input class="cw-in" id="cw-q" placeholder="Start typing a name…" autocomplete="off">'
+      + '<div id="cw-cands" style="margin-top:10px"></div>'
+      + '<h4>Open cases</h4><div id="cw-opencases" class="cw-muted">Loading…</div>';
+    var $q=document.getElementById('cw-q'), $c=document.getElementById('cw-cands'), t=null;
+    $q.addEventListener('input', function(){
+      clearTimeout(t);
+      var v=$q.value.trim();
+      if(v.length<2){ $c.innerHTML=''; return; }
+      t=setTimeout(async function(){
+        try{
+          var d=await api('/api/casework/resolve?q='+encodeURIComponent(v));
+          if(!d.candidates.length){ $c.innerHTML='<div class="cw-muted">Nobody of that name.</div>'; return; }
+          $c.innerHTML = d.candidates.map(function(c){
+            return '<button class="cw-pick" data-id="'+c.id+'"><b>'+esc(c.name)+'</b> '
+              + '<span class="cw-muted">'+esc(c.job_title||c.role||'')+(c.is_active?'':' · has left')+'</span></button>';
+          }).join('');
+          [].forEach.call($c.querySelectorAll('.cw-pick'), function(b){
+            b.addEventListener('click', function(){ pickStaff(Number(b.dataset.id)); });
+          });
+        }catch(e){ $c.innerHTML='<div class="cw-err">'+esc(e.message)+'</div>'; }
+      }, 220);
+    });
+    $q.focus();
+    api('/api/casework/cases?status=open').then(function(rows){
+      var $o=document.getElementById('cw-opencases');
+      if(!$o) return;
+      if(!rows.length){ $o.innerHTML='<span class="cw-muted">No open case.</span>'; return; }
+      $o.innerHTML = rows.map(function(c){
+        return '<button class="cw-pick" data-case="'+c.id+'"><b>'+esc(c.staff_name)+'</b> '
+          + '<span class="cw-pill open">'+esc(c.stage_label)+'</span><br>'
+          + '<span class="cw-muted">'+esc(c.case_type)+' · opened '+esc(c.opened_on||'')
+          + ' · '+c.step_count+' steps · '+c.letter_count+' letters</span></button>';
+      }).join('');
+      [].forEach.call($o.querySelectorAll('.cw-pick'), function(b){
+        b.addEventListener('click', function(){ V.caseId=Number(b.dataset.case); V.letter=null; render(); });
+      });
+    }).catch(function(e){
+      var $o=document.getElementById('cw-opencases'); if($o) $o.innerHTML='<div class="cw-err">'+esc(e.message)+'</div>';
+    });
+  }
+
+  async function pickStaff(id){
+    spin('Reading the record…');
+    try{
+      var d = await api('/api/casework/staff/'+id+'/context');
+      V.staff = d.staff; V.dossier = d; V.caseId=null; V.letter=null;
+      V.cases = await api('/api/casework/cases?staff_id='+id).catch(function(){ return []; });
+      render();
+    }catch(e){ fail(e); }
+  }
+
+  // ── the dossier ────────────────────────────────────────────────────────────
+  var SECTION_ORDER = ['signals','absence','timekeeping','supervisions','training','performance','incidents','toil','probation','warnings','service'];
+
+  function fmtVal(v){
+    if(v===null||v===undefined||v==='') return '<span class="cw-muted">not recorded</span>';
+    if(typeof v==='boolean') return v?'yes':'no';
+    if(Array.isArray(v)) return v.length? v.map(fmtVal).join('; ') : '<span class="cw-muted">none</span>';
+    if(typeof v==='object') return Object.keys(v).map(function(k){ return esc(k)+': '+fmtVal(v[k]); }).join(', ');
+    return esc(v);
+  }
+  function label(k){ return k.replace(/_/g,' ').replace(/^./,function(c){return c.toUpperCase();}); }
+
+  function sectionHtml(s){
+    if(s.error){
+      return '<div class="cw-card stop"><div class="cw-lbl">'+esc(s.label)+'</div>'
+        + '<div class="cw-det">Could not be read: '+esc(s.error)+'. Treat this as <b>unknown</b>, not as “no record”.</div></div>';
+    }
+    if(s.key==='signals'){
+      if(!s.rows||!s.rows.length) return '';
+      return s.rows.map(function(g){
+        return '<div class="cw-card '+(g.level==='stop'?'stop':g.level==='care'?'care':'')+'">'
+          + '<div class="cw-lbl">'+(g.level==='stop'?'Take advice before proceeding — ':'')+esc(g.title)+'</div>'
+          + '<div class="cw-det">'+esc(g.advice)+'</div>'
+          + '<div class="cw-src">Basis: '+esc(g.basis)+'</div></div>';
+      }).join('');
+    }
+    var h='<div class="cw-card"><div class="cw-lbl">'+esc(s.label)+'</div>'
+      + '<div class="cw-src">'+esc(s.source)+(s.range?' · '+esc(s.range):'')+'</div>';
+    if(s.value && typeof s.value==='object' && !Array.isArray(s.value)){
+      h += '<dl class="cw-kv">' + Object.keys(s.value).map(function(k){
+        return '<dt>'+esc(label(k))+'</dt><dd>'+fmtVal(s.value[k])+'</dd>';
+      }).join('') + '</dl>';
+    }
+    if(s.key==='absence' && s.rows && s.rows.length){
+      h += '<div class="cw-tablewrap"><table class="cw-t"><thead><tr><th>From</th><th>To</th><th>Category</th><th>Days</th></tr></thead><tbody>'
+        + s.rows.slice(0,25).map(function(r){
+            return '<tr><td>'+esc(r.from)+'</td><td>'+esc(r.to)+'</td><td>'+esc(r.type)+'</td><td>'+(r.days==null?'?':esc(r.days))+'</td></tr>';
+          }).join('')
+        + '</tbody></table></div>'
+        + (s.rows.length>25?'<div class="cw-src">…'+(s.rows.length-25)+' older spells not shown</div>':'');
+    }
+    if(s.key==='warnings' && s.rows && s.rows.length){
+      h += s.rows.map(function(c){
+        return '<div style="margin-top:7px"><button class="cw-pick" data-case="'+c.id+'">'
+          + '<b>Case '+c.id+'</b> <span class="cw-pill '+(c.warning_live===true?'live':c.warning_live===false?'gone':'')+'">'
+          + esc(c.outcome_label||c.stage_label)+'</span><br>'
+          + '<span class="cw-muted">'+esc(c.case_type)+' · opened '+esc(c.opened_on||'')
+          + (c.warning_expires_on?' · '+(c.warning_live?'live until ':'expired ')+esc(c.warning_expires_on):'')
+          + '</span></button></div>';
+      }).join('');
+    }
+    if(s.note) h += '<div class="cw-note">'+esc(s.note)+'</div>';
+    return h + '</div>';
+  }
+
+  function renderStaff(){
+    var d=V.dossier;
+    var ordered = SECTION_ORDER.map(function(k){ return d.section_index[k]; }).filter(Boolean);
+    var stops = (d.section_index.signals&&d.section_index.signals.rows||[]).filter(function(g){return g.level==='stop';}).length;
+    $body.innerHTML =
+      '<button class="cw-btn ghost sm" id="cw-back">← Someone else</button>'
+      + '<h4 style="margin-top:14px">'+esc(d.staff.display_name)+'</h4>'
+      + '<div class="cw-muted">'+esc(d.staff.job_title||d.staff.role||'')+(d.staff.is_active?'':' · has left')
+      + ' · record as at '+esc(d.as_of)+'</div>'
+      + (stops?'<div class="cw-card stop" style="margin-top:10px"><div class="cw-lbl">'+stops
+          +' thing'+(stops===1?'':'s')+' to take advice on before any formal step</div>'
+          +'<div class="cw-det">They are set out first below. A Bradford score cannot see a disability, a pregnancy or cancer treatment.</div></div>':'')
+      + '<div class="cw-btns">'
+      + '<button class="cw-btn" id="cw-ask">Ask Wren about this record</button>'
+      + '<button class="cw-btn warn" id="cw-new">Start a case</button>'
+      + '</div>'
+      + '<div id="cw-newform"></div>'
+      + (V.cases&&V.cases.length?'<h4>Cases on record</h4>'+V.cases.map(function(c){
+          return '<button class="cw-pick" data-case="'+c.id+'"><b>Case '+c.id+'</b> '
+            + '<span class="cw-pill '+(c.status==='open'?'open':'')+'">'+esc(c.stage_label)+'</span><br>'
+            + '<span class="cw-muted">'+esc(c.case_type)+' · opened '+esc(c.opened_on||'')+' · '
+            + c.letter_count+' letter'+(c.letter_count===1?'':'s')+'</span></button>';
+        }).join(''):'')
+      + '<h4>The record</h4>'
+      + ordered.map(sectionHtml).join('');
+    document.getElementById('cw-back').addEventListener('click', function(){ V.staff=null;V.dossier=null;V.cases=null;render(); });
+    document.getElementById('cw-ask').addEventListener('click', function(){
+      close();
+      A && A.send('Tell me what '+d.staff.display_name+'’s record actually shows about attendance, timekeeping and the support they have had — and what our handbook says the stages are.');
+    });
+    document.getElementById('cw-new').addEventListener('click', newCaseForm);
+    wireCaseButtons();
+  }
+
+  function wireCaseButtons(){
+    [].forEach.call($body.querySelectorAll('[data-case]'), function(b){
+      b.addEventListener('click', function(){ V.caseId=Number(b.dataset.case); V.letter=null; render(); });
+    });
+  }
+
+  function newCaseForm(){
+    var $f=document.getElementById('cw-newform');
+    $f.innerHTML =
+      '<div class="cw-card"><div class="cw-lbl">Open a case</div>'
+      + '<div class="cw-det">This records the concern and nothing else. No outcome, no stage skipped — and the '
+      + 'wording you put here is what goes in the invitation letter, so write it as you would want it read back.</div>'
+      + '<label class="cw-lab" for="cw-type">What kind of case</label>'
+      + '<select class="cw-sel" id="cw-type">'
+      + '<option value="conduct">Conduct — they did something they should not have</option>'
+      + '<option value="capability">Capability — they cannot do it to the standard needed</option>'
+      + '<option value="gross_misconduct">Gross misconduct</option></select>'
+      + '<label class="cw-lab" for="cw-concern">The concern: what, when, and who raised it</label>'
+      + '<textarea class="cw-in" id="cw-concern" rows="4" placeholder="e.g. Eight arrivals more than five minutes after the rostered start in the twelve weeks to 2 November, raised by the room leader on 28 October."></textarea>'
+      + '<div class="cw-btns"><button class="cw-btn" id="cw-create">Open the case</button>'
+      + '<button class="cw-btn ghost" id="cw-cancel">Cancel</button></div></div>';
+    document.getElementById('cw-cancel').addEventListener('click', function(){ $f.innerHTML=''; });
+    document.getElementById('cw-create').addEventListener('click', async function(){
+      var btn=this; btn.disabled=true;
+      try{
+        var r = await api('/api/casework/cases', { method:'POST', body:{
+          staff_id: V.staff.id, case_type: document.getElementById('cw-type').value,
+          concern: document.getElementById('cw-concern').value } });
+        toast('Case '+r.case_id+' opened','success');
+        V.caseId=r.case_id; V.letter=null; render();
+      }catch(e){ btn.disabled=false; $f.insertAdjacentHTML('afterbegin','<div class="cw-err">'+esc(e.message)+'</div>'); }
+    });
+  }
+
+  // ── one case ───────────────────────────────────────────────────────────────
+  async function renderCase(){
+    spin('Loading the case…');
+    var c; try{ c = await api('/api/casework/cases/'+V.caseId); }catch(e){ return fail(e); }
+    V.caseData=c;
+    var LK = {investigation_summary:'Investigation summary',invitation:'Invitation to a meeting',
+              outcome:'Outcome letter',appeal_invitation:'Appeal invitation',appeal_outcome:'Appeal outcome'};
+    var h = '<button class="cw-btn ghost sm" id="cw-back">← Back</button>'
+      + '<h4 style="margin-top:14px">Case '+c.case.id+(c.case.reference?' · '+esc(c.case.reference):'')+'</h4>'
+      + '<div class="cw-muted">'+esc(c.case.staff_name)+' · '+esc(c.case.case_type)
+      + ' · opened '+esc(c.case.opened_on||'')+'</div>'
+      + '<div style="margin-top:7px"><span class="cw-pill open">'+esc(c.case.stage_label)+'</span>'
+      + (c.case.outcome?'<span class="cw-pill '+(c.case.warning_live?'live':'gone')+'">'+esc(c.case.outcome_label)
+          +(c.case.warning_expires_on?(c.case.warning_live?' until ':' expired ')+esc(c.case.warning_expires_on):'')+'</span>':'')
+      + '</div>'
+      + '<div class="cw-card" style="margin-top:10px"><div class="cw-lbl">The concern</div>'
+      + '<div class="cw-det">'+esc(c.case.concern)+'</div></div>'
+      + '<div class="cw-btns">'
+      + '<button class="cw-btn" id="cw-pin-chat">Continue this case in the chat</button>'
+      + '<button class="cw-btn ghost" id="cw-dossier">Open the record</button></div>';
+
+    h += '<h4>The ACAS steps</h4><div class="cw-card">';
+    h += c.steps.length
+      ? '<div class="cw-tablewrap"><table class="cw-t"><thead><tr><th>Date</th><th>Step</th><th>Accompanied</th></tr></thead><tbody>'
+        + c.steps.map(function(s){
+            return '<tr><td>'+esc(s.on||'')+'</td><td>'+esc(s.step.replace(/_/g,' '))+'</td><td>'
+              + (s.accompanied_by?esc(s.accompanied_by):(s.accompaniment_offered?'offered':'<span class="cw-muted">not recorded</span>'))+'</td></tr>';
+          }).join('') + '</tbody></table></div>'
+      : '<div class="cw-muted">Nothing recorded yet.</div>';
+    if(c.missing_steps.length){
+      h += '<div class="cw-note"><b>Still missing:</b> '
+        + c.missing_steps.map(function(m){ return esc(m.label); }).join(', ')
+        + '.<br>Steps are recorded on the Discipline screen (Staff → Discipline), which is the one place that writes them.</div>';
+    }
+    h += '</div>';
+
+    h += '<h4>Letters</h4>';
+    if(c.letters.length){
+      h += c.letters.map(function(l){
+        return '<button class="cw-pick" data-letter="'+l.id+'"><b>'+esc(LK[l.kind]||l.kind)+'</b> '
+          + '<span class="cw-pill '+(l.status==='final'?'live':'open')+'">'+esc(l.status==='final'?'signed off':'draft')+'</span><br>'
+          + '<span class="cw-muted">'+esc(String(l.created_at).slice(0,10))+' · '
+          + esc(l.model==='template'?'standard template':l.model)
+          + (l.flag_count?' · '+l.flag_count+' flag'+(l.flag_count===1?'':'s'):'')+'</span></button>';
+      }).join('');
+    } else h += '<div class="cw-muted">None drafted yet.</div>';
+
+    h += '<h4>Draft a letter</h4><div class="cw-card">';
+    Object.keys(LK).forEach(function(k){
+      var g = c.can_draft[k] || {ok:false};
+      h += '<div class="cw-row"><span class="cw-dot '+(g.ok?'green':'amber')+'"></span><div style="flex:1">'
+        + '<div class="cw-lbl">'+esc(LK[k])+'</div>'
+        + (g.ok
+            ? '<div class="cw-btns" style="margin:5px 0 0">'
+              + (k==='invitation'||k==='appeal_invitation'
+                  ? '<input class="cw-in" style="max-width:130px" type="date" id="cw-mon-'+k+'" title="Meeting date">'
+                    + '<input class="cw-in" style="max-width:100px" id="cw-mat-'+k+'" placeholder="2.00pm" title="Time">'
+                    + '<input class="cw-in" style="max-width:150px" id="cw-mpl-'+k+'" placeholder="the office" title="Place">'
+                  : '')
+              + '<button class="cw-btn sm" data-draft="'+k+'">Draft it</button></div>'
+            : '<div class="cw-det">'+esc(g.message||'Not available yet.')+'</div>')
+        + '</div></div>';
+    });
+    h += '</div>';
+
+    h += '<h4>Pinned facts</h4><div class="cw-card">'
+      + '<div class="cw-det">Things you know that are in no table. Wren puts them in front of the model on every turn '
+      + 'of this case and always writes them as asserted — “you told me” — never as a record.</div>'
+      + (c.pins.length?'<ul style="margin:8px 0 0;padding-left:18px">'+c.pins.map(function(p){
+            return '<li style="margin:3px 0">'+esc(p.fact)+(p.source?' <span class="cw-muted">('+esc(p.source)+')</span>':'')
+              + ' <button class="cw-btn ghost sm" data-unpin="'+p.id+'">remove</button></li>';
+          }).join('')+'</ul>':'')
+      + '<label class="cw-lab" for="cw-pinfact">Pin something</label>'
+      + '<input class="cw-in" id="cw-pinfact" placeholder="e.g. Said the bus route changed on 14 September">'
+      + '<div class="cw-btns"><button class="cw-btn ghost sm" id="cw-dopin">Pin it</button></div></div>';
+
+    $body.innerHTML=h;
+    document.getElementById('cw-back').addEventListener('click', function(){ V.caseId=null; render(); });
+    document.getElementById('cw-dossier').addEventListener('click', function(){ pickStaff(c.case.staff_id); });
+    document.getElementById('cw-pin-chat').addEventListener('click', function(){
+      state().case_id = c.case.id;
+      updateChip();
+      close();
+      A && A.send('Continue with case '+c.case.id+' for '+c.case.staff_name+'. Where are we up to, and what is the next step?');
+    });
+    [].forEach.call($body.querySelectorAll('[data-draft]'), function(b){
+      b.addEventListener('click', function(){ draftLetter(b.dataset.draft, b); });
+    });
+    [].forEach.call($body.querySelectorAll('[data-letter]'), function(b){
+      b.addEventListener('click', function(){ openLetter(Number(b.dataset.letter)); });
+    });
+    [].forEach.call($body.querySelectorAll('[data-unpin]'), function(b){
+      b.addEventListener('click', async function(ev){ ev.stopPropagation();
+        try{ await api('/api/casework/pins/'+b.dataset.unpin,{method:'DELETE'}); renderCase(); }
+        catch(e){ toast(e.message,'error'); } });
+    });
+    document.getElementById('cw-dopin').addEventListener('click', async function(){
+      var v=document.getElementById('cw-pinfact').value.trim();
+      if(v.length<3) return;
+      try{ await api('/api/casework/cases/'+c.case.id+'/pins',{method:'POST',body:{fact:v}}); renderCase(); }
+      catch(e){ toast(e.message,'error'); }
+    });
+  }
+
+  async function draftLetter(kind, btn){
+    var on=document.getElementById('cw-mon-'+kind), at=document.getElementById('cw-mat-'+kind), pl=document.getElementById('cw-mpl-'+kind);
+    btn.disabled=true; btn.textContent='Drafting… (up to a minute on the local model)';
+    try{
+      var r = await api('/api/casework/cases/'+V.caseId+'/letters', { method:'POST', body:{
+        kind: kind,
+        meeting_on: on&&on.value?on.value:undefined,
+        meeting_at: at&&at.value?at.value:undefined,
+        meeting_place: pl&&pl.value?pl.value:undefined } });
+      toast('Draft saved'+(r.template_only?' (standard template — the local model was unavailable)':''),'success');
+      openLetter(r.id);
+    }catch(e){
+      btn.disabled=false; btn.textContent='Draft it';
+      $body.insertAdjacentHTML('afterbegin','<div class="cw-err"><b>'
+        + (e.status===409?'Not yet — the ACAS order':'Could not draft it')+'.</b><br>'+esc(e.message)+'</div>');
+      $body.scrollTop=0;
+    }
+  }
+
+  // ── one letter ─────────────────────────────────────────────────────────────
+  async function openLetter(id){
+    spin('Loading the draft…');
+    try{ V.letter = await api('/api/casework/letters/'+id); render(); }catch(e){ fail(e); }
+  }
+
+  function renderLetter(){
+    var l=V.letter;
+    var flags=(l.flags||[]).filter(function(f){return f.level==='stop';});
+    $body.innerHTML =
+      '<button class="cw-btn ghost sm" id="cw-back">← Back to the case</button>'
+      + '<h4 style="margin-top:14px">'+esc(l.title)+'</h4>'
+      + '<div class="cw-muted">'+esc(l.staff_name)+' · '
+      + esc(l.status==='final'?'signed off in Wren':'draft — not sent by Wren')
+      + ' · '+esc(l.model==='template'?'standard template':l.model)+'</div>'
+      + (flags.length?'<div class="cw-card stop" style="margin-top:10px"><div class="cw-lbl">Take advice before you send this</div>'
+          + flags.map(function(f){ return '<div class="cw-det"><b>'+esc(f.title)+'</b> — '+esc(f.advice)+'</div>'; }).join('')
+          + '</div>':'')
+      + '<label class="cw-lab" for="cw-ltext">The letter. Your wording wins — edit it freely, replace every [placeholder], then sign and date it.</label>'
+      + '<textarea class="cw-ta" id="cw-ltext">'+esc(l.body_md)+'</textarea>'
+      + '<div class="cw-btns">'
+      + '<button class="cw-btn" id="cw-save">Save my wording</button>'
+      + '<button class="cw-btn ghost" id="cw-final">'+(l.status==='final'?'Back to draft':'Mark as signed off')+'</button>'
+      + '<a class="cw-btn ghost" id="cw-pdf" href="/api/casework/letters/'+l.id+'/pdf" style="text-decoration:none">Download PDF</a>'
+      + '<button class="cw-btn ghost" id="cw-askl">Ask Wren to change it</button></div>'
+      + '<h4>What this draft was built from</h4><div class="cw-card">'
+      + (l.evidence&&l.evidence.length
+          ? '<div class="cw-tablewrap"><table class="cw-t"><thead><tr><th>Section</th><th>Source</th><th>Period</th></tr></thead><tbody>'
+            + l.evidence.map(function(e){ return '<tr><td>'+esc(e.section)+'</td><td>'+esc(e.source)+'</td><td>'
+              + esc(e.range||'all')+'</td></tr>'; }).join('')
+            + '</tbody></table></div>'
+          : '<div class="cw-muted">No evidence recorded against this draft.</div>')
+      + '</div>';
+    document.getElementById('cw-back').addEventListener('click', function(){ V.letter=null; render(); });
+    document.getElementById('cw-save').addEventListener('click', async function(){
+      var btn=this; btn.disabled=true;
+      try{
+        await api('/api/casework/letters/'+l.id, {method:'PUT', body:{body_md:document.getElementById('cw-ltext').value}});
+        toast('Saved','success'); openLetter(l.id);
+      }catch(e){ btn.disabled=false; toast(e.message,'error'); }
+    });
+    document.getElementById('cw-final').addEventListener('click', async function(){
+      try{
+        await api('/api/casework/letters/'+l.id, {method:'PUT',
+          body:{status: l.status==='final'?'draft':'final', body_md:document.getElementById('cw-ltext').value}});
+        openLetter(l.id);
+      }catch(e){ toast(e.message,'error'); }
+    });
+    // An <a href> carries no bearer token, so the PDF is fetched and handed over as a blob.
+    document.getElementById('cw-pdf').addEventListener('click', async function(ev){
+      ev.preventDefault();
+      try{
+        var r = await fetch('/api/casework/letters/'+l.id+'/pdf', {headers:{'Authorization':'Bearer '+tok()}});
+        if(!r.ok) throw new Error('HTTP '+r.status);
+        var blob = await r.blob(), u = URL.createObjectURL(blob), a = document.createElement('a');
+        a.href=u; a.download=l.kind+'-case'+l.case_id+'.pdf'; document.body.appendChild(a); a.click();
+        a.remove(); setTimeout(function(){ URL.revokeObjectURL(u); }, 4000);
+      }catch(e){ toast('Could not produce the PDF: '+e.message,'error'); }
+    });
+    document.getElementById('cw-askl').addEventListener('click', function(){
+      state().case_id = l.case_id; updateChip(); close();
+      A && A.send('About the '+l.title.toLowerCase()+' on case '+l.case_id+': read it back to me and tell me what is weak, '
+        + 'what is missing, and anything in it I should not be relying on.');
+    });
+  }
+
+  function renderDecide(){
+    if(V.decideAnswer) return renderDecideAnswer();
+    $body.innerHTML =
+      '<p class="cw-muted" style="margin-top:0">Think a decision through properly, once. Wren weighs it in a fixed '
+      + 'order — the children’s best interests first, then statutory duties, then fairness to families, then '
+      + 'staff, then money — and gives you the reasons, who it’s hard on, and a draft for the hard conversation '
+      + 'if there is one. Nothing sends on its own, and nothing is logged until you say so.</p>'
+      + '<label class="cw-lab" for="cw-dq">What are you deciding?</label>'
+      + '<textarea class="cw-ta" id="cw-dq" style="min-height:90px" '
+      + 'placeholder="e.g. Should pre-school keep TV time on Friday afternoons?"></textarea>'
+      + '<div class="cw-btns"><button class="cw-btn" id="cw-dgo">Think it through</button></div>'
+      + '<div id="cw-derr"></div>';
+    var $go=document.getElementById('cw-dgo'), $q=document.getElementById('cw-dq');
+    $go.addEventListener('click', function(){ askDecide($go); });
+    $q.addEventListener('keydown', function(e){ if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)) askDecide($go); });
+    $q.focus();
+  }
+
+  async function askDecide(btn){
+    var q=document.getElementById('cw-dq').value.trim();
+    var $err=document.getElementById('cw-derr');
+    if(q.length<6){ $err.innerHTML='<div class="cw-err">Say a bit more about what you’re deciding.</div>'; return; }
+    btn.disabled=true; var old=btn.textContent; btn.textContent='Thinking it through… (gathering, then weighing on the local model — can take a minute or two)';
+    $err.innerHTML='';
+    try{
+      var d = await api('/api/assistant/decide/ask', {method:'POST', body:{question:q}});
+      V.decideQuestion=q; V.decideAnswer=d; render();
+    }catch(e){
+      btn.disabled=false; btn.textContent=old;
+      $err.innerHTML='<div class="cw-err"><b>Could not think it through.</b><br>'+esc(e.message)+'</div>';
+    }
+  }
+
+  function renderDecideAnswer(){
+    var d=V.decideAnswer, a=d.answer;
+    var confClass = a.confidence==='high'?'':a.confidence==='medium'?'care':'stop';
+    var h = '<button class="cw-btn ghost sm" id="cw-dback">← Ask something else</button>'
+      + '<div class="cw-muted" style="margin-top:10px">“'+esc(d.question)+'”</div>'
+      + (d.precedent_count ? '<div class="cw-note">Wren found '+d.precedent_count+' earlier decision'
+          +(d.precedent_count===1?'':'s')+' on a similar subject, folded into the weighing below as precedent.</div>' : '')
+      + '<div class="cw-card" style="margin-top:10px"><div class="cw-lbl">Recommendation</div>'
+      + '<div class="cw-det" style="color:var(--c-text);font-size:.92rem">'+esc(a.recommendation)+'</div></div>'
+      + '<h4>Why, strongest first</h4>' + (a.reasons||[]).map(function(r){
+          return '<div class="cw-row"><span class="cw-dot green"></span><div>'
+            + '<div class="cw-lbl" style="font-weight:500">'+esc(r.text)+'</div>'
+            + '<div class="cw-src">'+esc(r.source||'')+'</div></div></div>';
+        }).join('')
+      + '<div class="cw-card"><div class="cw-lbl">Who it’s hard on</div><div class="cw-det">'+esc(a.hard_on||'—')+'</div></div>'
+      + '<div class="cw-card"><div class="cw-lbl">What would change this</div><div class="cw-det">'+esc(a.would_change||'—')+'</div></div>'
+      + '<div class="cw-card '+confClass+'"><div class="cw-lbl">Confidence: '+esc(a.confidence)+'</div>'
+      + (a.missing_fact?'<div class="cw-det">Would be higher with: '+esc(a.missing_fact)+'</div>':'')+'</div>'
+      + (a.needs_hard_conversation && a.draft
+          ? '<h4>If this needs saying to someone</h4>'
+            + '<label class="cw-lab" for="cw-ddraft">A draft only — nothing sends. Copy it, edit it, say it your own way.</label>'
+            + '<textarea class="cw-ta" id="cw-ddraft" style="min-height:140px" readonly>'+esc(a.draft)+'</textarea>'
+          : '')
+      + '<h4>Facts Wren looked at ('+d.facts.length+')</h4>'
+      + '<div class="cw-card" style="font-size:.78rem;line-height:1.7">'
+      + (d.facts.length
+          ? d.facts.map(function(f){ return esc(f.label)+(f.date?' · '+esc(f.date):'')+'<br>'; }).join('')
+          : '<span class="cw-muted">Nothing found in Wren — this answer is general knowledge only, hence the confidence above.</span>')
+      + '</div>'
+      + '<div class="cw-btns"><button class="cw-btn" id="cw-dconfirm">I’ll go with this</button>'
+      + '<button class="cw-btn ghost" id="cw-dskip">Not this time</button></div>'
+      + '<div id="cw-dconferr"></div>';
+    $body.innerHTML=h;
+    document.getElementById('cw-dback').addEventListener('click', function(){ V.decideAnswer=null; V.decideQuestion=null; render(); });
+    document.getElementById('cw-dconfirm').addEventListener('click', async function(){
+      var btn=this; btn.disabled=true;
+      try{
+        await api('/api/assistant/decide/confirm', { method:'POST', body:{
+          question: d.question, answer: a, model: d.model,
+          fact_sources: (d.facts||[]).map(function(f){ return f.source; }) } });
+        toast('Logged — this will come up as precedent next time this subject is asked about','success');
+        V.decideAnswer=null; V.decideQuestion=null; render();
+      }catch(e){
+        btn.disabled=false;
+        document.getElementById('cw-dconferr').innerHTML='<div class="cw-err">'+esc(e.message)+'</div>';
+      }
+    });
+    document.getElementById('cw-dskip').addEventListener('click', async function(){
+      var btn=this; btn.disabled=true;
+      try{ await api('/api/assistant/decide/skip', { method:'POST', body:{ question: d.question } }); }
+      catch(e){ /* closing anyway — "not this time" must not get stuck on a failed audit write */ }
+      V.decideAnswer=null; V.decideQuestion=null; render();
+    });
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // HISTORY
+  // ══════════════════════════════════════════════════════════════════════════
+  async function renderHistory(q){
+    spin('Loading your conversations…');
+    var d; try{ d = await api('/api/assistant/conversations'+(q?'?q='+encodeURIComponent(q):'')); }catch(e){ return fail(e); }
+    var h = '<label class="cw-lab" for="cw-hq">Search everything you have asked</label>'
+      + '<input class="cw-in" id="cw-hq" placeholder="a name, a word from a reply…" value="'+esc(q||'')+'">'
+      + '<div class="cw-src" style="margin-top:4px">Your own conversations only. They are kept on the nursery’s own hardware.</div>';
+    if(!d.conversations.length){
+      h += '<div class="cw-muted" style="margin-top:14px">'+(q?'Nothing matched.':'No saved conversations yet.')+'</div>';
+    } else {
+      h += '<h4>'+(q?'Matches':'Most recent')+'</h4>' + d.conversations.map(function(c){
+        return '<div class="cw-card"><div class="cw-lbl">'+(c.is_pinned?'★ ':'')+esc(c.title||'Untitled')+'</div>'
+          + '<div class="cw-src">'+esc(String(c.last_at).slice(0,10))+' · '+c.turn_count+' turns'
+          + (c.case_id?' · case '+c.case_id+(c.case_status?' ('+esc(c.case_status)+')':''):'')
+          + (c.subject_name?' · about '+esc(c.subject_name):'')
+          + (c.matches?' · '+c.matches+' match'+(c.matches===1?'':'es'):'')+'</div>'
+          + '<div class="cw-btns" style="margin:8px 0 0">'
+          + '<button class="cw-btn sm" data-resume="'+c.id+'">Reopen</button>'
+          + (c.case_id?'<button class="cw-btn warn sm" data-contcase="'+c.case_id+'" data-conv="'+c.id+'">Continue this case</button>':'')
+          + '<button class="cw-btn ghost sm" data-pin="'+c.id+'" data-pinned="'+(c.is_pinned?1:0)+'">'
+          + (c.is_pinned?'Unpin':'Pin')+'</button>'
+          + '<button class="cw-btn ghost sm" data-del="'+c.id+'">Delete</button></div></div>';
+      }).join('');
+    }
+    $body.innerHTML=h;
+    var $hq=document.getElementById('cw-hq'), t=null;
+    $hq.addEventListener('input', function(){ clearTimeout(t); var v=$hq.value.trim();
+      t=setTimeout(function(){ renderHistory(v||undefined); }, 320); });
+    [].forEach.call($body.querySelectorAll('[data-resume]'), function(b){
+      b.addEventListener('click', function(){ resume(Number(b.dataset.resume)); }); });
+    [].forEach.call($body.querySelectorAll('[data-contcase]'), function(b){
+      b.addEventListener('click', function(){
+        state().case_id=Number(b.dataset.contcase); updateChip(); resume(Number(b.dataset.conv)); }); });
+    [].forEach.call($body.querySelectorAll('[data-pin]'), function(b){
+      b.addEventListener('click', async function(){
+        try{ await api('/api/assistant/conversations/'+b.dataset.pin, {method:'PATCH',
+               body:{is_pinned: b.dataset.pinned!=='1'}}); renderHistory(q); }
+        catch(e){ toast(e.message,'error'); } }); });
+    [].forEach.call($body.querySelectorAll('[data-del]'), function(b){
+      b.addEventListener('click', async function(){
+        if(!confirm('Delete this conversation and everything in it? This cannot be undone.')) return;
+        try{ await api('/api/assistant/conversations/'+b.dataset.del, {method:'DELETE'}); renderHistory(q); }
+        catch(e){ toast(e.message,'error'); } }); });
+  }
+
+  // Replay a saved thread into the chat and make the next question continue it.
+  async function resume(id){
+    spin('Reopening…');
+    var d; try{ d = await api('/api/assistant/conversations/'+id); }catch(e){ return fail(e); }
+    if(!A){ toast('The chat is not ready yet','error'); return; }
+    A.clearMessages();
+    var hist=[];
+    d.turns.forEach(function(t){
+      var bub = A.addRow(t.role==='user'?'user':'ai');
+      bub.innerHTML = A.md(t.content);
+      if(t.role==='assistant' && t.sources && t.sources.length) A.renderSources(bub, t.sources);
+      hist.push({role:t.role, content:t.content});
+    });
+    A.setHistory(hist);
+    state().conversation_id = Number(d.conversation.id);
+    if(d.conversation.case_id) state().case_id = Number(d.conversation.case_id);
+    updateChip();
+    A.fit && A.fit();
+    close();
+    toast('Picked up where you left off — '+d.turns.length+' earlier turns','info');
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // The header: the three buttons and the pinned-case chip
+  // ══════════════════════════════════════════════════════════════════════════
+  function updateChip(){
+    var $c=document.getElementById('cw-case-chip');
+    if(!$c) return;
+    var cid=state().case_id;
+    if(!cid){ $c.hidden=true; $c.innerHTML=''; return; }
+    $c.hidden=false;
+    $c.innerHTML='Case '+cid+' <span class="x" title="Unpin this case from the conversation">✕</span>';
+    $c.querySelector('.x').addEventListener('click', function(){
+      state().case_id=null; updateChip(); toast('The conversation is no longer pinned to a case','info'); });
+  }
+
+  function wireHeader(){
+    var map={'cw-open-casework':'casework','cw-open-readiness':'readiness','cw-open-history':'history','cw-open-decide':'decide'};
+    Object.keys(map).forEach(function(id){
+      var b=document.getElementById(id);
+      if(b && !b._cw){ b._cw=1; b.addEventListener('click', function(){ open(map[id]); }); }
+    });
+    var me=(window.Wren&&Wren.user)||null;
+    var isToby = !!(me && Number(me.id)===1);
+    var $decideBtn=document.getElementById('cw-open-decide'), $decideTab=document.getElementById('cw-tab-decide');
+    if($decideBtn) $decideBtn.hidden = !isToby;
+    if($decideTab) $decideTab.hidden = !isToby;
+    updateChip();
+  }
+
+  function bind(){
+    A = window.__wrenAsst || null;
+    if(A) state().onConversation = function(){ /* id already stored by the chat */ };
+    wireHeader();
+  }
+  if(window.__wrenAsst) bind(); else document.addEventListener('wren:assistant-ready', bind, {once:true});
+  // Belt and braces: the chat script runs before this one in the same fragment, but if the
+  // fragment is ever re-ordered the event above covers it and this covers the event.
+  setTimeout(bind, 300);
+})();
+</script>
+
+</div>

@@ -1,0 +1,2579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="wren-edition" content="admin">
+  <title>Settings — Wren Admin</title>
+  <link rel="stylesheet" href="/css/wren.css">
+<!-- b351 — the appearance engine, synchronous so a saved palette is on the page before first paint -->
+<script src="/js/wren-theme.js?v=b351"></script>
+  <link rel="stylesheet" href="/css/wren-shell-v2.css">
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js" defer></script>
+<!-- b403 — item labels for the "Hidden menu items" card; data only, no DOM side effects. -->
+<script src="/js/wren-ey-more-nav.js?v=20261227" defer></script>
+<!-- b525 — the HR app nav declaration (edition "hr" in the navigation matrix). -->
+<script src="/js/wren-hr-nav.js?v=y28" defer></script>
+<!-- b584 — Notifications tab now mounts the shared matrix component natively (same one notification-settings.html used, which is now a redirect stub to here). -->
+<script src="/js/wren-notification-matrix.js?v=b230" defer></script>
+<style>
+.settings-section { margin-bottom: 28px; }
+.settings-section-title { font-size:.75rem; font-weight:700; letter-spacing:.1em; text-transform:uppercase; color:var(--c-blue); margin-bottom:14px; padding-bottom:8px; border-bottom:1px solid var(--c-border); }
+.toggle-row { display:flex; align-items:center; justify-content:space-between; padding:14px 0; border-bottom:1px solid var(--c-border); gap:16px; }
+.toggle-row:last-child { border-bottom:none; }
+.toggle-label { flex:1 }
+.toggle-label strong { display:block; font-size:.9rem; margin-bottom:2px; }
+.toggle-label span { font-size:.8rem; color:var(--c-muted); line-height:1.4; display:block; }
+.toggle-switch { position:relative; width:48px; height:26px; flex-shrink:0; }
+.toggle-switch input { opacity:0; width:0; height:0; }
+.toggle-slider { position:absolute; inset:0; cursor:pointer; background:color-mix(in srgb,var(--c-muted) 55%,transparent); border-radius:26px; transition:.2s; }
+.toggle-slider::before { content:''; position:absolute; height:20px; width:20px; left:3px; bottom:3px; background:#fff; border-radius:50%; transition:.2s; }
+input:checked + .toggle-slider { background:var(--c-blue); }
+input:checked + .toggle-slider::before { transform:translateX(22px); background:#fff; }
+.settings-save-row { margin-top:20px; display:flex; gap:10px; align-items:center; }
+/* b239 — parents-group card. Theme tokens only, so it reads correctly in light
+   and dark; the rest of this page predates them and still carries bare hex. */
+.pgr-grid { display:grid; gap:10px; grid-template-columns:repeat(auto-fit, minmax(min(100%, 150px), 1fr)); margin-bottom:14px; }
+.pgr-stat { background:var(--c-surface); border:1px solid var(--c-border); border-radius:8px; padding:10px 12px; }
+.pgr-stat b { display:block; font-size:1.4rem; line-height:1.2; color:var(--c-text); }
+.pgr-stat span { font-size:.72rem; color:var(--c-muted); }
+.pgr-stat.is-red b { color:var(--c-red); }
+.pgr-stat.is-amber b { color:var(--c-amber); }
+.pgr-stat.is-ok b { color:var(--c-green); }
+.pgr-list { margin:0 0 12px; padding:0; list-style:none; max-height:230px; overflow-y:auto; border:1px solid var(--c-border); border-radius:8px; }
+.pgr-list li { display:flex; justify-content:space-between; gap:12px; padding:7px 11px; border-bottom:1px solid var(--c-border); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.74rem; color:var(--c-text); }
+.pgr-list li:last-child { border-bottom:none; }
+.pgr-list li em { color:var(--c-muted); font-style:normal; }
+.pgr-h { font-size:.78rem; font-weight:700; color:var(--c-text); margin:14px 0 6px; }
+.pgr-note { font-size:.74rem; color:var(--c-muted); line-height:1.5; }
+.network-badge { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:6px; font-size:.78rem; font-weight:600; }
+.badge-tailscale { background:color-mix(in srgb,var(--c-blue) 15%,transparent); color:color-mix(in srgb,var(--c-blue) 72%,var(--c-text)); border:1px solid color-mix(in srgb,var(--c-blue) 30%,transparent); }
+.badge-remote { background:color-mix(in srgb,var(--c-danger) 10%,transparent); color:color-mix(in srgb,var(--c-danger) 72%,var(--c-text)); border:1px solid color-mix(in srgb,var(--c-danger) 30%,transparent); }
+
+
+/* The reading column. Deliberately capped — these are label+toggle rows, and a
+   1400px-wide switch row is worse, not better. min() keeps it from ever
+   exceeding the viewport on the folded screen. */
+.settings-wrap { max-width:min(100%, 760px); }
+
+/* Link lists (System Tools): 1 col folded → 2 unfolded → 3 desktop. */
+.set-links { display:grid; gap:8px; font-size:.85rem;
+             grid-template-columns:repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+
+/* Fact/label pairs (edition, schema, server time). */
+.set-facts { display:grid; gap:8px; font-size:.875rem;
+             grid-template-columns:repeat(auto-fit, minmax(min(100%, 165px), 1fr)); }
+
+/* Stat tiles (backup snapshot counts). 150px floor put three across the fold
+   at ~110px each and clipped the numbers; 130px + min() keeps 2 up folded. */
+.set-stats { display:grid; gap:12px; margin-bottom:14px;
+             grid-template-columns:repeat(auto-fit, minmax(min(100%, 130px), 1fr)); }
+
+/* Two fields that belong together (Return date + Cover person). Was a
+   hard-coded `1fr 1fr`, which is why it stayed side by side at 400px and both
+   inputs became unreadable. */
+.set-pair { display:grid; gap:12px; grid-template-columns:repeat(2, minmax(0, 1fr)); }
+
+/* Rule field sets (room-move rules): as many as fit, never narrower than the
+   container. */
+.set-fields { display:grid; gap:10px;
+              grid-template-columns:repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
+
+/* A room row: name, capacity, Save. Was `1fr 1fr auto` — at 400px the capacity
+   box ended up ~60px wide with the Save button hanging off the edge. */
+.set-room-row { display:grid; gap:10px; align-items:end; padding:12px;
+                background:var(--c-bg); border:1px solid var(--c-border); border-radius:8px;
+                grid-template-columns:minmax(0, 2fr) minmax(0, 1fr) auto; }
+.set-room-row .set-room-save { margin-top:0; }
+
+/* Anything that scrolls sideways does so INSIDE its own box — the page body
+   must never scroll horizontally. */
+.set-scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+
+/* ── Folded outer screen and phones ─────────────────────────────────────── */
+@media (max-width: 560px) {
+  .set-pair       { grid-template-columns:1fr; }
+  .set-room-row   { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); }
+  .set-room-row .set-room-save { grid-column:1 / -1; width:100%; }
+  .toggle-row     { flex-wrap:wrap; }
+  .toggle-label   { flex:1 1 100%; }
+  .toggle-switch  { margin-left:auto; }
+  .settings-save-row .btn { flex:1 1 100%; }
+}
+
+/* Desktop: the 760px cap left roughly half a 1440px screen empty, which reads
+   as broken rather than as a considered reading column. Widened enough to give
+   the link/stat grids a third column without letting a switch row sprawl. */
+@media (min-width: 1280px) {
+  .settings-wrap { max-width:min(100%, 1000px); }
+}
+
+/* ── Unfolded inner screen (~740–880) and up: real columns ──────────────── */
+@media (min-width: 700px) {
+  .set-links  { grid-template-columns:repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+  .set-stats  { grid-template-columns:repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+  .set-fields { grid-template-columns:repeat(auto-fit, minmax(min(100%, 190px), 1fr)); }
+}
+
+/* Buttons + the status note must wrap rather than push the page sideways;
+   without this the Save row was the one thing overflowing at 400px. */
+.settings-save-row { flex-wrap:wrap; }
+
+/* Fingers, not mouse pointers: a 26px-high control on a phone is a miss. */
+@media (pointer: coarse) {
+  .settings-wrap .btn { min-height:42px; }
+  .settings-wrap .form-control { min-height:42px; font-size:16px; } /* 16px stops iOS zooming on focus */
+}
+
+.set-tabbar { display:flex; gap:4px; flex-wrap:wrap; margin-bottom:18px; border-bottom:1px solid var(--c-border); overflow-x:auto; -webkit-overflow-scrolling:touch; }
+.set-tabbtn { padding:10px 14px; border:none; background:transparent; color:var(--c-muted); font-size:.84rem; font-weight:600; cursor:pointer; border-radius:8px 8px 0 0; white-space:nowrap; flex-shrink:0; }
+.set-tabbtn:hover { color:var(--c-text); background:var(--c-surface-2); }
+.set-tabbtn.active { color:var(--c-text); background:var(--c-surface); box-shadow:inset 0 -2px 0 var(--c-blue); }
+/* b685 — the two entries that open a merged page: same look as a tab, but a link */
+.set-tablink { padding:10px 14px; color:var(--c-muted); font-size:.84rem; font-weight:600; border-radius:8px 8px 0 0; white-space:nowrap; flex-shrink:0; text-decoration:none; display:inline-flex; align-items:center; min-height:42px; }
+.set-tablink:hover { color:var(--c-text); background:var(--c-surface-2); }
+.set-tabpanel { display:none; }
+.set-tabpanel.active { display:block; }
+.set-embed-frame { width:100%; min-height:720px; border:1px solid var(--c-border); border-radius:10px; background:var(--c-surface); }
+@media (pointer: coarse) { .set-tabbtn { min-height:42px; } }
+
+.aw-scope .aw-intro{background:var(--c-surface-2);border:1px solid var(--c-surface);border-radius:10px;padding:12px 14px;font-size:.82rem;color:var(--c-muted);line-height:1.55;margin-bottom:14px}
+.aw-scope .aw-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px;border-bottom:1px solid var(--c-border);padding-bottom:8px}
+.aw-scope .aw-tab{padding:8px 14px;border-radius:8px 8px 0 0;font-size:.85rem;background:transparent;border:none;color:var(--c-muted);cursor:pointer}
+.aw-scope .aw-tab.active{background:var(--c-surface);color:var(--c-text);font-weight:600;box-shadow:inset 0 -2px 0 var(--c-blue)}
+.aw-scope .aw-panel{display:none}.aw-scope .aw-panel.active{display:block}
+.aw-scope .aw-card{background:var(--c-surface);border:1px solid var(--c-border);border-radius:10px;padding:14px 16px;margin-bottom:12px}
+.aw-scope .aw-row{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.aw-scope .aw-label{font-weight:600;font-size:.92rem;color:var(--c-text)}
+.aw-scope .aw-desc{font-size:.78rem;color:var(--c-muted);margin-top:3px;max-width:560px}
+.aw-scope .aw-meta{font-size:.72rem;color:var(--c-muted);margin-top:8px;display:flex;gap:14px;flex-wrap:wrap}
+.aw-scope .aw-badge{display:inline-block;font-size:.66rem;font-weight:700;padding:2px 7px;border-radius:5px;text-transform:uppercase;letter-spacing:.02em}
+.aw-scope .aw-badge-owner{background:var(--c-warn-soft);color:color-mix(in srgb,var(--c-warn) 72%,var(--c-text))}
+.aw-scope .aw-badge-code{background:color-mix(in srgb,var(--c-muted) 13%,transparent);color:var(--c-muted)}
+.aw-scope .switch{position:relative;width:42px;height:24px;flex-shrink:0}
+.aw-scope .switch input{opacity:0;width:0;height:0}
+.aw-scope .switch .slider{position:absolute;inset:0;background:var(--c-surface-2);border:1px solid var(--c-border);border-radius:24px;cursor:pointer;transition:.15s}
+.aw-scope .switch .slider:before{content:'';position:absolute;width:18px;height:18px;left:2px;top:2px;background:var(--c-muted);border-radius:50%;transition:.15s}
+.aw-scope .switch input:checked + .slider{background:var(--c-ok-soft);border-color:color-mix(in srgb,var(--c-ok) 33%,transparent)}
+.aw-scope .switch input:checked + .slider:before{transform:translateX(18px);background:var(--c-ok)}
+.aw-scope .switch input:disabled + .slider{opacity:.5;cursor:not-allowed}
+.aw-scope .aw-textarea{width:100%;min-height:80px;background:var(--c-surface-2);border:1px solid var(--c-border);border-radius:8px;color:var(--c-text);padding:8px 10px;font-size:.84rem;font-family:inherit;resize:vertical}
+.aw-scope .aw-starter-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.aw-scope .aw-starter-row{display:flex;gap:6px}
+.aw-scope .aw-starter-row input{flex:1;background:var(--c-surface-2);border:1px solid var(--c-border);border-radius:7px;color:var(--c-text);padding:6px 9px;font-size:.82rem}
+.aw-scope .btn-sm{font-size:.75rem;padding:5px 11px;border-radius:7px;border:1px solid var(--c-border);background:var(--c-surface);color:var(--c-muted);cursor:pointer}
+.aw-scope .btn-sm:hover{border-color:var(--c-blue);color:var(--c-info)}
+.aw-scope .btn-pri{background:var(--c-blue);border-color:var(--c-blue);color:var(--c-on-blue)}.aw-scope .btn-pri:hover{background:#3d8aad;color:#fff}
+.aw-scope .aw-pre{background:var(--c-surface-2);border:1px solid var(--c-border);border-radius:8px;padding:10px;font-size:.78rem;white-space:pre-wrap;color:var(--c-muted);max-height:260px;overflow:auto}
+.aw-scope .aw-group-title{font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;color:var(--c-muted);font-weight:700;margin:16px 0 6px}
+.aw-scope .form-control{background:var(--c-surface-2);border:1px solid var(--c-border);border-radius:8px;color:var(--c-text);padding:7px 10px;font-size:.84rem}
+
+/* Page chrome only — every control below comes from the shared matrix
+       component, which brings its own (token-based) styles. */
+    .ns-scope .ns-head { margin-bottom:18px; }
+    .ns-scope .ns-head .page-title { display:flex; align-items:center; gap:9px; }
+    .ns-scope .ns-note { font-size:.8rem; color:var(--c-text-muted); line-height:1.55; margin-top:4px; max-width:70ch; }
+    .ns-scope .ns-note a { color:var(--c-blue); }
+    .ns-scope .ns-wrap { max-width:1100px; }
+    @media (max-width:640px) { .ns-scope .ns-head .page-title { font-size:1.15rem; } }
+</style>
+</head>
+<body>
+<div id="wren-content">
+  <div class="page-header">
+    <div class="page-title">⚙️ Settings</div>
+    <button class="btn btn-primary" id="btn-save-top">Save All Settings</button>
+  </div>
+
+  <div class="settings-wrap">
+    <div class="set-tabbar" role="tablist" aria-label="Settings categories">
+      <button class="set-tabbtn" data-tab="nursery" role="tab" type="button">🏫 Nursery</button>
+      <button class="set-tabbtn" data-tab="invoicing" role="tab" type="button">🧾 Invoicing</button>
+      <button class="set-tabbtn" data-tab="safeguarding-pin" role="tab" type="button">🛡️ Safeguarding & My PIN</button>
+      <button class="set-tabbtn" data-tab="devices-security" role="tab" type="button">🔒 Devices & Security</button>
+      <button class="set-tabbtn" data-tab="notifications" role="tab" type="button">🔔 Notifications</button>
+      <button class="set-tabbtn" data-tab="ask-wren" role="tab" type="button">🪶 Ask Wren</button>
+      <button class="set-tabbtn" data-tab="room-moves" role="tab" type="button">🚪 Room Moves</button>
+      <button class="set-tabbtn" data-tab="parents-enquiries" role="tab" type="button">👨‍👩‍👧 Parents & Enquiries</button>
+      <button class="set-tabbtn" data-tab="away-mode" role="tab" type="button">🏖️ Away Mode</button>
+      <button class="set-tabbtn" data-tab="food-menus" role="tab" type="button">🍽️ Food Menus</button>
+      <button class="set-tabbtn" data-tab="sidebar-layout" role="tab" type="button">🎛️ Sidebar Layout</button>
+      <button class="set-tabbtn" data-tab="local-models" role="tab" type="button">🧠 Local Models</button>
+      <button class="set-tabbtn" data-tab="assistant-prompt" role="tab" type="button">🪶 Assistant (Hermes)</button>
+      <button class="set-tabbtn" data-tab="room-boards" role="tab" type="button">🖥️ Room boards</button>
+      <button class="set-tabbtn" data-tab="system-backup" role="tab" type="button">🖥️ System & Backup</button>
+      <!-- b685 (2026-12-01) — merge card r-access: the sign-in, access and system pages are reached from here now.
+           Links, not tabs: each opens its merged page, which has a "← Settings" link back. -->
+      <a class="set-tablink" data-b685-settings-links href="/roost/access.html">🔑 Sign-in and access</a>
+      <a class="set-tablink" href="/roost/system.html">🧰 System and set-up</a>
+    </div>
+
+    <div class="set-tabpanels">
+    <div class="set-tabpanel" data-tab="nursery" role="tabpanel">
+      <!-- Nursery Info -->
+          <div class="card settings-section">
+            <div class="settings-section-title">🏫 Nursery Information</div>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label">Nursery name</label>
+                <input type="text" class="form-control" id="setting-nursery_name" value="">
+              </div>
+              <div class="form-group">
+                <label class="form-label">Phone number</label>
+                <input type="text" class="form-control" id="setting-nursery_phone" value="">
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label">Address</label>
+                <input type="text" class="form-control" id="setting-nursery_address" value="">
+              </div>
+              <div class="form-group">
+                <!-- b299: named here rather than assumed to be Ealing. Term dates says
+                     "not published by <this>", and every edition is somewhere else. -->
+                <label class="form-label">Local authority</label>
+                <input type="text" class="form-control" id="setting-local_authority" placeholder="e.g. Ealing">
+                <span style="font-size:.72rem;color:var(--c-muted)">Who publishes your term dates and sets your funding rates.</span>
+              </div>
+            </div>
+          </div>
+
+      <!-- b609 (2026-11-20): SEN & Local Offer links — per-setting, so a different
+           Wren customer in a different authority fills their own. Ealing is this
+           setting's default. Plain setting-* inputs: loadSettings()/saveAll() above
+           already sweep every [id^="setting-"] element, so no extra JS was needed. -->
+          <!-- b613: parents' phone-calendar link. Empty = the button is hidden in the parents app. -->
+          <div class="card settings-section">
+            <div class="settings-section-title">📅 Parents' calendar link</div>
+            <p style="font-size:.78rem;color:var(--c-muted);margin-bottom:10px">
+              Shown in the parents app as "Add to my phone's calendar". Paste the Google calendar's
+              <b>secret address in iCal format</b> (Calendar settings → Integrate calendar), or the public
+              <code>.../public/basic.ics</code> link if that calendar is public. Leave empty to hide the button.
+            </p>
+            <div class="form-group">
+              <label class="form-label">Parents calendar iCal URL</label>
+              <input type="text" class="form-control" id="setting-parents_calendar_ical_url" placeholder="https://calendar.google.com/calendar/ical/.../basic.ics">
+              <button type="button" class="btn btn-secondary" style="margin-top:8px" data-h-click="9dcc4.1">Suggest from the nursery calendar id</button>
+            </div>
+          </div>
+          <div class="card settings-section">
+            <div class="settings-section-title">🧩 SEN & Local Offer links</div>
+            <p style="font-size:.78rem;color:var(--c-muted);margin-bottom:10px">
+              Shown to families and staff on the SEN Guide (Resources → Help with SEN / EY → SEN Guide).
+            </p>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label">Local Offer URL</label>
+                <input type="text" class="form-control" id="setting-sen_local_offer_url" placeholder="https://...">
+              </div>
+              <div class="form-group">
+                <label class="form-label">Short breaks URL</label>
+                <input type="text" class="form-control" id="setting-sen_short_breaks_url" placeholder="https://...">
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label">SENDIASS name</label>
+                <input type="text" class="form-control" id="setting-sen_sendiass_name" placeholder="e.g. Ealing SENDIASS">
+              </div>
+              <div class="form-group">
+                <label class="form-label">SENDIASS URL</label>
+                <input type="text" class="form-control" id="setting-sen_sendiass_url" placeholder="https://...">
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label">Parent carer forum name</label>
+                <input type="text" class="form-control" id="setting-sen_parent_forum_name" placeholder="e.g. Ealing Parent Carer Forum">
+              </div>
+              <div class="form-group">
+                <label class="form-label">Parent carer forum URL</label>
+                <input type="text" class="form-control" id="setting-sen_parent_forum_url" placeholder="https://...">
+              </div>
+            </div>
+          </div>
+
+      <!-- Rooms -->
+          <div class="card settings-section">
+            <div class="settings-section-title">🚪 Rooms & Capacity</div>
+            <div id="rooms-list" style="display:grid;gap:10px"></div>
+          </div>
+
+      <!-- Academic Year -->
+          <div class="card settings-section">
+            <div class="settings-section-title">📅 Academic Year & Terms</div>
+            <!-- b298 (2026-09-10) — the two calendars now have their own screens. The
+                 free-text list below is kept (it is what several older routes still read)
+                 but the live calendars are here. Nothing removed. -->
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+              <a href="/roost/calendar.html?wm=term-dates/settings" class="btn btn-ghost" style="white-space:normal;text-align:left;border-color:var(--c-border);color:var(--c-blue)">📅 Term dates — half-terms &amp; breaks (planning) →</a>
+              <a href="/roost/money.html?wm=funding/dates" class="btn btn-ghost" style="white-space:normal;text-align:left;border-color:var(--c-border);color:var(--c-blue)">💷 Funding dates — periods &amp; rates (funding) →</a>
+            </div>
+            <div style="font-size:.78rem;color:var(--c-muted);line-height:1.6;margin-bottom:14px">
+              Two different calendars. <strong style="color:var(--c-text)">Term dates</strong> are the teaching
+              half-terms and the holidays between them — planning runs on those.
+              <strong style="color:var(--c-text)">Funding dates</strong> are the entitlement claim windows
+              (1 Sep–31 Dec, 1 Jan–31 Mar, 1 Apr–31 Aug) and the rates per band. Funding runs
+              continuously; teaching does not. Neither is derived from the other.
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label">Current academic year</label>
+                <input type="text" class="form-control" id="setting-academic_year" placeholder="e.g. 2025-2026">
+              </div>
+              <div class="form-group">
+                <label class="form-label">Default contracted hours/week</label>
+                <input type="number" class="form-control" id="setting-default_contracted_hours" min="0" max="60" step="0.5">
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Term dates (one per line: "Term name: DD/MM/YYYY – DD/MM/YYYY")</label>
+              <textarea class="form-control" id="setting-term_dates" rows="6" placeholder="Autumn 1: 04/09/2025 – 24/10/2025&#10;Autumn 2: 03/11/2025 – 19/12/2025&#10;Spring 1: 06/01/2026 – 13/02/2026&#10;Spring 2: 23/02/2026 – 27/03/2026&#10;Summer 1: 14/04/2026 – 22/05/2026&#10;Summer 2: 01/06/2026 – 22/07/2026"></textarea>
+            </div>
+          </div>
+      <!-- 26 Dec 2026: new-rules.js. Each saves by itself the moment it is changed, never with the page's Save -->
+          <div class="card settings-section" id="new-rules">
+            <div class="settings-section-title">New rules</div>
+            <p style="font-size:.85rem;color:var(--c-muted);margin:0 0 10px">All off until you turn them on. Each saves straight away.</p>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Planner knows when we are closed</strong>
+                <span>On: the occupancy planner counts no children and no staff on a bank holiday or closure day. The weekly fee estimate stays the same.</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" data-new-rule="rule_planner_closed_days" aria-label="Planner knows when we are closed">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Room moves ignore an old leaving date</strong>
+                <span>A child who left, came back and moves room can end up with no days booked. On: their days carry on, so they are on the register and on the bill.</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" data-new-rule="rule_move_ignores_old_leave" aria-label="Room moves ignore an old leaving date">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Newsletter birthdays: children who have started</strong>
+                <span>On: the draft names only children who have started, for the seven days of that week, even over a month end.</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" data-new-rule="rule_birthdays_started" aria-label="Newsletter birthdays: children who have started">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+    </div>
+
+    <div class="set-tabpanel" data-tab="invoicing" role="tabpanel">
+      <!-- b299: Invoices. Every id here is `setting-<key>`, which is all it takes —
+               loadSettings() fills any such element and saveAll() sweeps them all into
+               one POST, so no new JS is needed. -->
+          <div class="card settings-section" id="invoice-settings-card">
+            <div class="settings-section-title">🧾 Invoices</div>
+            <p style="font-size:.78rem;color:var(--c-muted);margin:0 0 14px">
+              What appears on every invoice and statement. The letterhead comes from Nursery
+              Information above; these are the invoice's own details.
+            </p>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label">Invoice email address</label>
+                <input type="email" class="form-control" id="setting-invoice_nursery_email"
+                       placeholder="info@example-nursery.co.uk">
+              </div>
+              <div class="form-group">
+                <label class="form-label">Invoice due day of the month</label>
+                <input type="number" class="form-control" id="setting-invoice_due_day" min="1" max="28" step="1">
+              </div>
+            </div>
+            <!-- b771 (18 Dec 2026) — add-only pointer: the send day, time, weekend rule and who is told live with the run. -->
+            <p style="font-size:.82rem;color:var(--c-muted);margin:0 0 14px">
+              When Wren sends the monthly invoices (day, time, weekend rule) and who is told if they are not ready:
+              <a href="/roost/money.html#tab=families/run">Money → Families → Invoice run → Settings</a>.
+            </p>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label">UK company registration</label>
+                <input type="text" class="form-control" id="setting-invoice_company_registration"
+                       placeholder="02470076">
+              </div>
+              <div class="form-group">
+                <label class="form-label">Ofsted registration</label>
+                <input type="text" class="form-control" id="setting-invoice_ofsted_registration"
+                       placeholder="EY123456">
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label">Session start</label>
+                <input type="time" class="form-control" id="setting-invoice_session_start">
+                <span style="font-size:.72rem;color:var(--c-muted)">The time a full day begins — printed as "Mon - 08:00-18:00".</span>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Hours in a full day</label>
+                <input type="number" class="form-control" id="setting-invoice_session_hours" min="1" max="14" step="0.5">
+                <span style="font-size:.72rem;color:var(--c-muted)">Sets the session end time and the hourly rate.</span>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Calculation factor</label>
+              <input type="text" class="form-control" id="setting-invoice_calculation_factor" placeholder="52.00/12.00">
+              <span style="font-size:.72rem;color:var(--c-muted)">
+                Weeks per year / months per year. Fees are payable for <strong>52 weeks</strong> —
+                bank holidays, inset days and the Christmas closure included.
+              </span>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Payment terms</label>
+              <textarea class="form-control" id="setting-invoice_payment_terms" rows="2"></textarea>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Invoice footer</label>
+              <textarea class="form-control" id="setting-invoice_footer_note" rows="10"
+                        style="font-family:inherit;line-height:1.5"
+                        placeholder="Free text shown at the bottom of every invoice.&#10;&#10;Line breaks are kept exactly as you type them, and any web address becomes a clickable link:&#10;Term dates: https://example-nursery.co.uk/term-dates"></textarea>
+              <span style="font-size:.72rem;color:var(--c-muted)">
+                Printed on every invoice exactly as entered — blank lines stay blank, and
+                any <code>https://</code> address becomes a link a parent can tap.
+              </span>
+            </div>
+          </div>
+    </div>
+
+    <div class="set-tabpanel" data-tab="safeguarding-pin" role="tabpanel">
+      <!-- Safeguarding -->
+          <div class="card settings-section">
+            <div class="settings-section-title">🛡️ Safeguarding</div>
+            <div class="form-group">
+              <label class="form-label">Designated Safeguarding Lead (DSL)</label>
+              <input type="text" class="form-control" id="setting-safeguarding_lead" placeholder="Full name">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Deputy DSL</label>
+              <input type="text" class="form-control" id="setting-deputy_safeguarding_lead" placeholder="Full name (optional)">
+            </div>
+          </div>
+
+      <!-- My PIN -->
+          <div class="card settings-section">
+            <div class="settings-section-title">🔑 My PIN</div>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label">New PIN (4+ digits)</label>
+                <input type="password" class="form-control" id="new-pin" inputmode="numeric" maxlength="8">
+              </div>
+              <div class="form-group">
+                <label class="form-label">Confirm PIN</label>
+                <input type="password" class="form-control" id="confirm-pin" inputmode="numeric" maxlength="8">
+              </div>
+            </div>
+            <button class="btn btn-ghost" id="btn-change-pin">Update PIN</button>
+          </div>
+    </div>
+
+    <div class="set-tabpanel" data-tab="devices-security" role="tabpanel">
+      <!-- Access Control -->
+          <div class="card settings-section">
+            <div class="settings-section-title">🔒 Access Control</div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Allow full portal access from outside school network</strong>
+                <span>When OFF, staff accessing from outside the school Tailscale network can only reach the HR portal — no child or learning data. When ON, full access is allowed remotely.</span>
+                <div style="margin-top:8px;display:flex;gap:8px">
+                  <span class="network-badge badge-tailscale">✓ On Tailscale (100.x.x.x) — always full access</span>
+                  <span class="network-badge badge-remote" id="remote-access-badge">✕ Remote — HR only</span>
+                </div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggle-remote-access">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div style="margin-top:12px;padding:12px;background:var(--c-surface-2);border-radius:8px;font-size:.82rem;color:var(--c-muted);line-height:1.6">
+              <strong style="color:var(--c-text)">How this works:</strong> Wren checks the requesting IP address. Connections from the 100.x.x.x Tailscale network always have full access. Connections from any other IP are either allowed (toggle ON) or restricted to HR only (toggle OFF). Recommended: keep OFF for safeguarding — staff should use Tailscale for remote access to child data.
+            </div>
+          </div>
+
+      <!-- Device Enrolment & Enforcement (b97 2026-07-17) -->
+          <div class="card settings-section" id="device-enforce-card">
+            <div class="settings-section-title">📱 Device Enrolment</div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Enforce trusted-device enrolment</strong>
+                <span>When ON, only enrolled devices can reach child data (per-portal keys in settings). When OFF (default), Wren just logs "would-block" and blocks nothing. The env master switch <code>DEVICE_ENFORCE</code> must also be on before anything is actually blocked.</span>
+                <div id="device-enforce-status" style="margin-top:8px;font-size:.78rem;color:var(--c-muted)"></div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggle-device-enforce" aria-label="Enforce trusted-device enrolment">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div style="margin-top:10px;font-size:.78rem;color:var(--c-muted)">The toggle above flips all four portals together. For per-portal control, see the enrolled-device list below.</div>
+          </div>
+
+      <!-- Enrolled Devices — b589 (2026-11-11): moved here from System → Security,
+           which had this AND the blunt toggle above. One home, the fuller one. -->
+          <div class="card settings-section" id="device-list-card">
+            <div class="settings-section-title">📋 Enrolled Devices</div>
+            <p style="color:var(--c-muted);font-size:.85rem;margin:0 0 12px;line-height:1.6">Lock child data to known devices. EY child data already requires the on-site nursery network; enrolling devices adds a second layer — only enrolled <strong style="color:var(--c-blue)">tablets</strong> reach the EY app, and only enrolled <strong style="color:var(--c-purple)">PCs</strong> reach this admin portal. You (owner) are always exempt.</p>
+            <div id="dev-enforce-row" style="margin-bottom:10px"></div>
+            <div id="dev-enforce-toggles" style="margin-bottom:14px"></div>
+            <div style="margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <button class="btn btn-sm btn-ghost" id="btn-dev-enrol-pc">＋ Enrol THIS computer as an Admin PC</button>
+              <span style="color:var(--c-muted);font-size:.8rem">— do this once on the deputy's Chromebook while logged in here</span>
+            </div>
+            <div id="dev-list"><div style="color:var(--c-muted);font-size:.85rem">Loading…</div></div>
+            <div style="margin-top:12px;font-size:.78rem;color:var(--c-muted);line-height:1.6">Staff tablets enrol at <code style="color:var(--c-text);background:var(--c-bg);padding:1px 6px;border-radius:4px">ey.example-nursery.co.uk/ey/enrol-device</code> — open on each tablet, pick "EY Tablet".</div>
+          </div>
+    </div>
+
+    <div class="set-tabpanel" data-tab="notifications" role="tabpanel">
+      <!-- b750 (2026-12-15) — ADDED above the matrix: your own notification centre. -->
+      <a href="/notification-centre.html" style="display:flex;gap:12px;align-items:center;justify-content:space-between;text-decoration:none;color:var(--c-text);background:var(--c-surface);border:2px solid var(--c-blue);border-radius:12px;padding:14px 16px;margin:0 0 16px;min-height:44px">
+        <span><b style="font-size:1rem">🔔 Alert rules: groups, areas and rules in your own words</b><br>
+        <span style="color:var(--c-muted);font-size:.85rem">Calls and urgent only, quiet sign-ins, summaries, and “tell Wren what you want”.</span></span>
+        <span aria-hidden="true" style="font-weight:800">Open →</span>
+      </a>
+      <div class="card settings-section" id="needs-you-card" hidden>
+        <div class="settings-section-title">🙋 Needs you</div>
+        <div class="toggle-row">
+          <div class="toggle-label">
+            <strong id="ny-list-l">One list of what is waiting for you</strong>
+            <span>A page under Home, just for you: one thing at a time, with what Wren knows and two or three ways to deal with it.
+                  Your morning message then says how many there are. Your task list and To review stay as they are.</span>
+          </div>
+          <label class="toggle-switch"><input type="checkbox" id="ny-list" aria-labelledby="ny-list-l"><span class="toggle-slider"></span></label>
+        </div>
+        <div class="toggle-row">
+          <div class="toggle-label">
+            <strong id="ny-push-l">Tell my phone during the day</strong>
+            <span>Only for something due today, about a child, or required by law. Once for each thing, and never two messages within three hours.</span>
+          </div>
+          <label class="toggle-switch"><input type="checkbox" id="ny-push" aria-labelledby="ny-push-l"><span class="toggle-slider"></span></label>
+        </div>
+        <p id="ny-set-note" role="status" aria-live="polite" style="font-size:.82rem;color:var(--c-muted);margin:10px 0 0"></p>
+      </div>
+      <div class="ns-scope">
+        <div id="ns-device"></div>
+            <div id="ns-matrix" style="margin-top:18px"></div>
+      </div>
+    </div>
+
+    <div class="set-tabpanel" data-tab="ask-wren" role="tabpanel">
+      <div class="aw-scope">
+        <div class="aw-intro">
+            <b>One registry, four assistants.</b> Ask Wren (EY + HR), the parents' assistant, Wren AI (this page's own chat) and the away assistant all read from the layers below. Who holds which layer for who follows the <a href="/admin/permissions">Permissions matrix</a> — each capability here is grouped under <code>askwren</code> there. <b>the owner's own history</b> layer has no capability at all: it is locked in code to staff id 1, on Roost and HR only, and nothing on this page can widen it.
+          </div>
+
+          <div class="aw-tabs">
+            <button class="aw-tab active" data-tab="layers">Layers</button>
+            <button class="aw-tab" data-tab="prompts">Prompts &amp; starters</button>
+            <button class="aw-tab" data-tab="test">Test as…</button>
+          </div>
+
+          <div class="aw-panel active" id="panel-layers">
+            <div id="layers-list"><div style="color:var(--c-muted)">Loading…</div></div>
+          </div>
+
+          <div class="aw-panel" id="panel-prompts">
+            <div class="aw-group-title">Staff — prompt addendum</div>
+            <div class="aw-card">
+              <div class="aw-desc">Appended AFTER the fixed safety prompt. It can never remove the safeguarding/medical redirects or the local-model rule — those stay in code.</div>
+              <textarea class="aw-textarea" id="addendum-staff" placeholder="e.g. Always mention our Fledge tracker when discussing next steps."></textarea>
+              <div style="margin-top:8px"><button class="btn-sm btn-pri" id="save-addendum-staff">Save</button></div>
+            </div>
+            <div class="aw-group-title">Parents — prompt addendum (tone, topics to steer away from)</div>
+            <div class="aw-card">
+              <textarea class="aw-textarea" id="addendum-parents" placeholder="e.g. Keep a warm, non-judgemental tone. Steer away from comparing children to siblings."></textarea>
+              <div style="margin-top:8px"><button class="btn-sm btn-pri" id="save-addendum-parents">Save</button></div>
+            </div>
+
+            <div class="aw-group-title">Starter questions — Ask Wren (EY)</div>
+            <div class="aw-card"><div class="aw-starter-list" id="starters-staff_default"></div>
+              <button class="btn-sm" data-add="staff_default">+ Add</button>
+              <button class="btn-sm btn-pri" data-save="staff_default" style="margin-left:6px">Save</button></div>
+
+            <div class="aw-group-title">Starter questions — Ask Wren (EY, apprentices)</div>
+            <div class="aw-card"><div class="aw-starter-list" id="starters-staff_apprentice"></div>
+              <button class="btn-sm" data-add="staff_apprentice">+ Add</button>
+              <button class="btn-sm btn-pri" data-save="staff_apprentice" style="margin-left:6px">Save</button></div>
+
+            <div class="aw-group-title">Starter questions — HR app</div>
+            <div class="aw-card"><div class="aw-starter-list" id="starters-hr_default"></div>
+              <button class="btn-sm" data-add="hr_default">+ Add</button>
+              <button class="btn-sm btn-pri" data-save="hr_default" style="margin-left:6px">Save</button></div>
+
+            <div class="aw-group-title">Starter questions — Parents' assistant</div>
+            <div class="aw-card"><div class="aw-starter-list" id="starters-parents"></div>
+              <button class="btn-sm" data-add="parents">+ Add</button>
+              <button class="btn-sm btn-pri" data-save="parents" style="margin-left:6px">Save</button></div>
+          </div>
+
+          <div class="aw-panel" id="panel-test">
+            <div class="aw-card">
+              <div class="aw-desc" style="margin-bottom:10px">Shows which layers a role/portal combination holds, and a sample of what each layer would retrieve for a question — <b>not a live chat</b>, so it is safe and fast to try repeatedly while tuning layers.</div>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+                <div><label style="font-size:.76rem;color:var(--c-muted);display:block;margin-bottom:3px">Portal</label>
+                  <select class="form-control" id="test-portal">
+                    <option value="learning">EY (room tablets)</option>
+                    <option value="hr">HR app</option>
+                    <option value="parents">Parents</option>
+                  </select>
+                </div>
+                <div><label style="font-size:.76rem;color:var(--c-muted);display:block;margin-bottom:3px">Role</label>
+                  <select class="form-control" id="test-role">
+                    <option value="apprentice">Apprentice</option>
+                    <option value="practitioner">Practitioner</option>
+                    <option value="room_leader">Room leader</option>
+                    <option value="deputy_manager">Deputy manager</option>
+                    <option value="manager">Manager</option>
+                  </select>
+                </div>
+                <label style="font-size:.76rem;color:var(--c-muted);display:flex;align-items:center;gap:6px">
+                  <input type="checkbox" id="test-as-toby"> Preview as the owner (staff id 1)
+                </label>
+              </div>
+              <div style="margin-top:10px"><label style="font-size:.76rem;color:var(--c-muted);display:block;margin-bottom:3px">Sample question</label>
+                <input class="form-control" id="test-question" style="width:100%" value="What does the EYFS say about schemas?"></div>
+              <div style="margin-top:10px"><button class="btn-sm btn-pri" id="run-test">Preview</button></div>
+            </div>
+            <div id="test-result"></div>
+          </div>
+      </div>
+    </div>
+
+    <div class="set-tabpanel" data-tab="room-moves" role="tabpanel">
+          <div class="card settings-section" id="room-moves-card">
+            <div class="settings-section-title">🚪 Room Moves</div>
+            <div style="font-size:.82rem;color:var(--c-muted);line-height:1.6;margin-bottom:14px">
+              When a child moves up a room, Wren moves their <strong>booking</strong> too — occupancy and the
+              register count the booking, not the profile, so this is what keeps the room numbers honest.
+              Runs once a night as part of the existing nightly job (no separate schedule).
+            </div>
+
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Run the nightly room-move job</strong>
+                <span>OFF — Wren works out the dates and shows them, but nothing happens on its own;
+                      you move children from Admissions → Transfer window. ON — the job runs each night
+                      as part of the existing nightly run. Starts OFF on a new setting on purpose:
+                      the first move should be one you have agreed in the building.</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="rm-engine-auto">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Move children automatically</strong>
+                <span>ON — a child due to move is moved overnight and the key person is told.
+                      OFF — nothing moves; you get a notification proposing the move and confirm it yourself
+                      on Admissions → Transfer window.</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="rm-auto-apply">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Notice period</strong>
+                <span>How far ahead the manager and the key person are told, so the room can prepare and
+                      parents can be given warning. One notification per child per move — never a nightly nag.</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+                <input type="number" class="form-control" id="rm-notice-weeks" min="0" max="52" step="1" style="width:80px">
+                <span style="font-size:.82rem;color:var(--c-muted)">weeks</span>
+              </div>
+            </div>
+
+            <div style="margin-top:18px">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:10px;flex-wrap:wrap">
+                <div style="font-size:.78rem;font-weight:700;color:var(--c-muted);text-transform:uppercase;letter-spacing:.05em">Rules</div>
+                <button class="btn btn-ghost" style="padding:6px 12px;font-size:.78rem" id="rm-add-rule">+ Add a room pair</button>
+              </div>
+              <div id="rm-rules"><div class="loading-state"><div class="spinner"></div></div></div>
+            </div>
+
+            <div class="settings-save-row">
+              <button class="btn btn-primary" id="rm-save">Save room-move rules</button>
+              <button class="btn btn-ghost" id="rm-dry-run">Preview tonight's run</button>
+              <span id="rm-save-note" style="font-size:.78rem;color:var(--c-muted)"></span>
+            </div>
+            <pre id="rm-run-output" style="display:none;font-size:.75rem;color:var(--c-muted);background:var(--c-bg);border:1px solid var(--c-border);border-radius:6px;padding:10px;margin:12px 0 0;white-space:pre-wrap;max-height:220px;overflow-y:auto"></pre>
+
+            <!-- Forward view — the same list Admissions → Transfer window shows. -->
+            <div style="margin-top:22px">
+              <div style="font-size:.78rem;font-weight:700;color:var(--c-muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px">Upcoming moves</div>
+              <div style="font-size:.78rem;color:var(--c-muted);margin-bottom:10px">
+                Next term's shape at a glance. Dates are editable on
+                <a href="/index.html#admissions" style="color:var(--c-blue)">Admissions → Transfer window</a>.
+              </div>
+              <div id="rm-upcoming"><div class="loading-state"><div class="spinner"></div></div></div>
+            </div>
+          </div>
+    </div>
+
+    <div class="set-tabpanel" data-tab="parents-enquiries" role="tabpanel">
+      <!-- ══ b239 — Parents mailing group vs the children register ═════════════
+               Two failures in opposite directions, and nothing compared them before:
+               a family that left in July still getting the newsletter in October, and
+               a parent of a child who is here today receiving no nursery email at all.
+
+               REFS, NOT ADDRESSES. Every identifier on this card is
+               sha256(address)[0..10]@domain — the same pseudonymous ref the sync log
+               uses, so the same person has the same ref in both. That is deliberate:
+               the whole point of the b239 log clean-up is that this data stopped being
+               written in the clear, and a screen that renders it in the clear would
+               undo that on the first screenshot. To resolve one, hash the chmod-600
+               paste-file on the host (the one-liner is in the header of
+               scripts/sync-gmail-allowlist.js). -->
+          <div class="card settings-section" id="parents-group">
+            <div class="settings-section-title">📬 Parents Mailing Group</div>
+            <div id="pgr-body" style="font-size:.85rem;color:var(--c-muted)">Loading…</div>
+          </div>
+
+      <!-- Inbox drafting (b486, 2026-10-12) -->
+          <div class="card settings-section" id="inbox-draft-settings-card">
+            <div class="settings-section-title">📥 Inbox</div>
+            <p style="font-size:.8rem;color:var(--c-muted);margin:0 0 12px">
+              Hermes (the local AI) reads each new email in the shared inbox and can suggest a summary and a draft reply
+              in Communications → Message Review. The same toggle is also in the Inbox toolbar's ⋯ menu.
+            </p>
+            <!-- b486b (2026-10-12, D4): these were color:#f1f5f9 — white, illegible on
+                 Roost's light theme (settings-inbox-card-light.png in the review). -->
+            <div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:14px">
+              <label style="display:flex;align-items:center;gap:6px;font-size:.85rem;color:var(--c-text);cursor:pointer">
+                <input type="radio" name="inbox-settings-mode" value="full"> Summaries and drafts</label>
+              <label style="display:flex;align-items:center;gap:6px;font-size:.85rem;color:var(--c-text);cursor:pointer">
+                <input type="radio" name="inbox-settings-mode" value="summary_only"> Summaries only</label>
+              <label style="display:flex;align-items:center;gap:6px;font-size:.85rem;color:var(--c-text);cursor:pointer">
+                <input type="radio" name="inbox-settings-mode" value="off"> Off</label>
+            </div>
+            <div class="form-group" style="max-width:240px">
+              <label class="form-label">Draft timeout (seconds)</label>
+              <input type="number" class="form-control" id="inbox-draft-timeout-s" min="30" max="900" step="10">
+              <span style="font-size:.74rem;color:var(--c-muted)">
+                How long Wren waits for the local model before marking a draft "failed" — it then retries
+                automatically (+10 min, +1 hour, +6 hours, then stops). 30–900 seconds.
+              </span>
+            </div>
+            <div style="margin-top:14px">
+              <button class="btn btn-primary" id="btn-inbox-settings-save">Save</button>
+              <span id="inbox-settings-saved" style="font-size:.78rem;color:var(--c-muted);margin-left:12px"></span>
+            </div>
+          </div>
+
+      <!-- Council Data Sharing (b378, 2026-10-01) -->
+          <div class="card settings-section" id="council-sharing-card">
+            <div class="settings-section-title">🏛️ Council Data Sharing</div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Share anonymous totals with the council</strong>
+                <span>Off by default. When on, each term Wren sends the council COUNTS ONLY — never a child's name, DOB or any note.</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="council-sharing-enabled" aria-label="Share anonymous totals with the council">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div id="council-sharing-fields" style="margin-top:10px">
+              <div class="form-row">
+                <div class="form-group">
+                  <label class="form-label">Council</label>
+                  <input type="text" class="form-input" id="council-sharing-slug" value="ealing" placeholder="ealing">
+                </div>
+                <div class="form-group">
+                  <label class="form-label">API key (given to you by the council admin)</label>
+                  <input type="password" class="form-input" id="council-sharing-api-key" placeholder="Paste the key here to set/replace it">
+                  <span style="font-size:.76rem;color:var(--c-muted)" id="council-sharing-key-status"></span>
+                </div>
+              </div>
+              <div class="toggle-row" style="margin-top:4px">
+                <div class="toggle-label">
+                  <strong>Show our setting's name to the council</strong>
+                  <span>Off = the borough dashboard counts us but never names us. On = our name appears next to our own figures only.</span>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="council-sharing-show-name" aria-label="Show setting name to council">
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+
+              <div style="margin-top:10px;padding:10px 14px;background:var(--c-bg);border:1px solid var(--c-border);border-radius:8px;font-size:.8rem;color:var(--c-muted);line-height:1.6">
+                <strong style="color:var(--c-text)">Exactly what gets sent, each term:</strong> headcounts by age band (0-2, 2-3, 3-4, 4+); for each EYFS area, how many children are on track for their age vs not yet, split by age band; the same split for funded 2-year-olds, SEND, EAL and gender; a count of school-leaver transition records shared this term. <strong>Any number under 5 is withheld</strong> — sent as "too few to show", never as a figure, and a whole on-track/not-yet split is withheld together if either side is small (so the hidden number can't be worked out from the total). No child's name, DOB, note or anything free-text ever leaves this building.
+              </div>
+
+              <div style="margin-top:12px">
+                <button class="btn small" id="btn-council-preview">Preview what would be shared</button>
+                <button class="btn btn-primary small" id="btn-council-save">Save</button>
+                <button class="btn small" id="btn-council-push-now">Push now</button>
+                <span id="council-sharing-term" style="font-size:.78rem;color:var(--c-muted);margin-left:8px"></span>
+              </div>
+              <pre id="council-sharing-preview" style="display:none;margin-top:10px;max-height:260px;overflow:auto;background:var(--c-bg);border:1px solid var(--c-border);border-radius:8px;padding:10px;font-size:.72rem;color:var(--c-muted)"></pre>
+
+              <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--c-border)">
+                <button class="btn small" id="btn-council-stop" style="color:var(--c-danger)">Stop sharing</button>
+                <label style="font-size:.78rem;color:var(--c-muted);margin-left:8px">
+                  <input type="checkbox" id="council-sharing-delete-past"> also delete our past submissions from the council
+                </label>
+              </div>
+            </div>
+          </div>
+
+      <!-- Next Steps (b393, 2026-10-05) -->
+          <div class="card settings-section">
+            <div class="settings-section-title">🎯 Next Steps</div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Parents can see next steps</strong>
+                <span>Shows "What we're working on" in the parents' app — only the steps a key person has explicitly
+                  shared, worded for families. Off by default.</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggle-ns-parents">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Soft limit per child</strong>
+                <span>How many active next steps before the EY app and the overview flag it as "more than usual" — a
+                  warning, not a hard cap.</span>
+              </div>
+              <input type="number" min="1" max="20" id="setting-next_steps_soft_limit" class="form-control" style="max-width:90px">
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Stale after (weeks)</strong>
+                <span>An active next step with no review in this many weeks counts as "stale" on the manager overview.</span>
+              </div>
+              <input type="number" min="1" max="52" id="setting-next_steps_stale_weeks" class="form-control" style="max-width:90px">
+            </div>
+          </div>
+
+      <!-- 28 Dec 2026: src/lib/trip-consent.js. Saves by itself the moment it is changed (data-new-rule), never with the page's Save -->
+          <div class="card settings-section" id="trip-consent">
+            <div class="settings-section-title">Trips</div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Ask families about trips in their app</strong>
+                <span>Off: a manager can prepare a trip request and see what families would read, but nothing can be sent. On: a manager can send it, families say
+                  yes or no in the parents' app, and each parent is told the way they chose for events and trips. Turning this on sends nothing by itself.
+                  Requests are prepared on the trip, in <a href="/roost/routines.html#tab=outings" style="color:var(--c-blue)">Outings</a>.</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" data-new-rule="trip_consent_to_families" aria-label="Ask families about trips in their app">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+
+      <!-- parentdetails-20261023: the funding-week nudge + inbox search. Both OFF by default. They are switched on the Missing details
+               page, NOT from this page's Save: turning either on needs the preview there first (who would be messaged, and what). -->
+          <div class="card settings-section">
+            <div class="settings-section-title">🔔 Missing-details nudges</div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Funding week nudge: <span id="nudge-state">…</span></strong>
+                <span>Reminds families in their app (never by email) before each funding claim window, until their gaps are filled.
+                  Off by default; switched on, previewed and logged on <a href="/roost/data-checks.html?wm=missing" style="color:var(--c-blue)">Missing details</a>.</span>
+              </div>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Search the inbox for a missing detail: <span id="isearch-state">…</span></strong>
+                <span>A button per gap that asks the nursery's local model to find it in that family's own emails, for a person to check. Switched on Missing details.</span>
+              </div>
+            </div>
+          </div>
+
+      <!-- Enquiries (b399, 2026-10-06) -->
+          <div class="card settings-section">
+            <div class="settings-section-title">📨 Enquiries</div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Email families when they enquire</strong>
+                <span>Sends ONE automatic thank-you email the moment a family submits a public enquiry
+                  form — what we received, and that we'll be in touch to arrange a visit. On by default.</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggle-enquiry-ack">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Enquiry mode in the parents app</strong>
+                <span>Lets a family with an enquiry on the system use the parents app before they start —
+                  messaging us and logging sleeps/food at home — with everything else (diary, photos,
+                  invoices) hidden until they have a confirmed place. On by default.</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggle-enquiry-app-mode">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+
+      <!-- Admissions pipeline (b424, 2026-10-08) -->
+          <div class="card settings-section">
+            <div class="settings-section-title">🌱 Admissions pipeline</div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Apply email-detected stage moves automatically</strong>
+                <span>When an email from a known family says a viewing is booked, a viewing happened, or
+                  they'd like a place, Roost can suggest moving their pipeline card forward — a chip on
+                  the card, Accept/Dismiss. Off by default: suggestions wait for a person to accept them.
+                  Turning this on applies a clear match straight away instead (never backwards, never an
+                  automatic email to the family).</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggle-admissions-auto-apply">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+
+      <!-- Welcome pack (b422, 2026-10-08) — confirmation email + checklist sent when a
+               family becomes Registered. Its own load/save, separate from "Save All
+               Settings" below (which only touches the generic settings key/value store). -->
+          <div class="card settings-section" id="wp-settings-card">
+            <div class="settings-section-title">📬 Welcome pack</div>
+            <div style="font-size:.82rem;color:var(--c-muted);line-height:1.6;margin-bottom:14px">
+              Sent when a family becomes Registered — on the Pipeline card, or from Waiting list → Enrol.
+              Nothing sends automatically: a manager always previews it first.
+            </div>
+            <div class="form-group">
+              <label class="form-label">Subject</label>
+              <input class="form-control" id="wp-subject">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Email body (HTML)</label>
+              <textarea class="form-control" id="wp-body" rows="10" style="font-family:monospace;font-size:.82rem"></textarea>
+              <div style="font-size:.74rem;color:var(--c-muted);margin-top:6px">
+                Merge fields: <span id="wp-merge-fields" style="font-family:monospace"></span>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Live preview</label>
+              <iframe id="wp-settings-preview" sandbox="" style="width:100%;height:220px;border:1px solid var(--c-border);border-radius:8px;background:#fff"></iframe>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Checklist items shown to the family</label>
+              <div id="wp-checklist-toggles" style="display:grid;gap:6px"></div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Attachments</label>
+              <div id="wp-attachments-list" style="display:grid;gap:6px;margin-bottom:10px"></div>
+              <input type="file" id="wp-attachment-file" accept=".pdf,.docx,.doc,.jpg,.jpeg,.png">
+              <button class="btn btn-ghost btn-sm" id="wp-attachment-upload-btn" style="margin-left:8px">Upload</button>
+            </div>
+            <button class="btn btn-primary" id="wp-save-btn">Save welcome pack settings</button>
+          </div>
+    </div>
+
+    <div class="set-tabpanel" data-tab="away-mode" role="tabpanel">
+      <!-- Away Mode -->
+          <div class="card settings-section" id="away-mode-card">
+            <div class="settings-section-title">🏖️ Away Mode</div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Away mode</strong>
+                <span>When ON: James/Vapi tells callers you're on annual leave (back on the return date) and to speak to your cover person; an out-of-office auto-reply is set on your mailbox; and the team is emailed. Toggle OFF to revert all of it.</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="away-active" aria-label="Enable away mode">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div id="away-fields" class="set-pair" style="margin-top:14px">
+              <div class="form-group">
+                <label class="form-label">Return date <span style="color:var(--c-danger)">*</span></label>
+                <input type="date" class="form-control" id="away-return-date" min="">
+              </div>
+              <div class="form-group">
+                <label class="form-label">Cover person</label>
+                <select class="form-control" id="away-cover-person">
+                  <option value="17">Demo Deputy (Deputy Manager)</option>
+                  <option value="">Nobody — take a message only</option>
+                </select>
+              </div>
+            </div>
+            <div id="away-actions" style="margin-top:16px">
+              <div style="font-size:.8rem;color:var(--c-muted);margin-bottom:8px">Choose what turns on with Away Mode:</div>
+              <label class="away-act" style="display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--c-border);border-radius:8px;margin-bottom:8px;cursor:pointer">
+                <input type="checkbox" id="away-notify-callers" checked style="margin-top:3px">
+                <span><strong style="color:var(--c-text)">📞 Tell phone callers (James / Aria)</strong><br><span style="font-size:.78rem;color:var(--c-muted)">Callers hear you're on leave and are directed to your cover person.</span></span>
+              </label>
+              <label class="away-act" style="display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--c-border);border-radius:8px;margin-bottom:8px;cursor:pointer">
+                <input type="checkbox" id="away-set-ooo" checked style="margin-top:3px">
+                <span><strong style="color:var(--c-text)">✉️ Set my email out-of-office</strong><br><span style="font-size:.78rem;color:var(--c-muted)">Auto-reply on owner@ (covers admin@ etc.) pointing senders to your cover email.</span></span>
+              </label>
+              <label class="away-act" style="display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--c-border);border-radius:8px;margin-bottom:8px;cursor:pointer">
+                <input type="checkbox" id="away-email-team" checked style="margin-top:3px">
+                <span><strong style="color:var(--c-text)">👥 Email the team</strong><br><span style="font-size:.78rem;color:var(--c-muted)">One-off email to all staff telling them who's covering (on activation only).</span></span>
+              </label>
+              <label class="away-act" style="display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--c-border);border-radius:8px;cursor:pointer">
+                <input type="checkbox" id="away-show-banner" checked style="margin-top:3px">
+                <span><strong style="color:var(--c-text)">🚩 Show "manager away" banner in portals</strong><br><span style="font-size:.78rem;color:var(--c-muted)">A gentle banner so staff know cover is in place.</span></span>
+              </label>
+            </div>
+            <div id="away-status-badge" style="margin-top:12px;display:none"></div>
+            <div style="margin-top:14px">
+              <button class="btn btn-primary" id="btn-apply-away-mode">Apply Away Mode</button>
+              <span id="away-last-updated" style="font-size:.78rem;color:var(--c-muted);margin-left:12px"></span>
+            </div>
+            <div style="margin-top:10px;padding:10px 14px;background:var(--c-bg);border:1px solid var(--c-border);border-radius:8px;font-size:.8rem;color:var(--c-muted);line-height:1.6">
+              <strong style="color:var(--c-text)">Note:</strong> Switch this ON yourself when you leave. Wren sets the phone (James), your email out-of-office, and the team email directly. The OOO needs the Google <em>gmail.settings.basic</em> scope on the service account — if it's not added yet you'll see a ⚠️ and can set your Gmail vacation reply manually. Toggle OFF to revert everything.
+              the deputy is <strong>not available Thursdays</strong> — Aria will say she's unavailable on that day automatically.
+            </div>
+          </div>
+    </div>
+
+    <div class="set-tabpanel" data-tab="food-menus" role="tabpanel">
+      <div style="font-size:.8rem;color:var(--c-muted);margin-bottom:10px">
+        Menu groups (rotations), weekly menus, and room/age-group variations. This loads the real
+        Food Menus tool below — the direct link (<code>/settings/food-menus.html</code>) now redirects here.
+      </div>
+      <iframe id="set-embed-food-menus" class="set-embed-frame" title="Food Menus"></iframe>
+    </div>
+
+    <div class="set-tabpanel" data-tab="sidebar-layout" role="tabpanel">
+      <div style="font-size:.8rem;color:var(--c-muted);margin-bottom:10px">
+        Drag pages between sidebar menus. This loads the real Sidebar Layout tool below — the direct
+        link (<code>/nav-settings.html</code>) now redirects here.
+      </div>
+      <iframe id="set-embed-sidebar-layout" class="set-embed-frame" title="Sidebar Layout"></iframe>
+    </div>
+
+    <!-- 28 Nov 2026 — Local Models: the Ascent and 3090 Ollamas, what each model is for, memory and speed tests. -->
+    <div class="set-tabpanel" data-tab="local-models" role="tabpanel">
+      <iframe id="set-embed-local-models" class="set-embed-frame" title="Local Models" style="min-height:1400px"></iframe>
+    </div>
+
+    <!-- 14 Dec 2026 — Assistant (Hermes): the Hermes system prompt as ordered, editable sections. -->
+    <div class="set-tabpanel" data-tab="assistant-prompt" role="tabpanel">
+      <iframe id="set-embed-assistant-prompt" class="set-embed-frame" title="Assistant (Hermes)" style="min-height:1500px"></iframe>
+    </div>
+
+    <!-- b690 (2026-12-02) — Room boards: the wall screens (boards, layouts, sign a screen in, notices). -->
+    <div class="set-tabpanel" data-tab="room-boards" role="tabpanel">
+      <iframe id="set-embed-room-boards" class="set-embed-frame" title="Room boards" style="min-height:1700px"></iframe>
+    </div>
+
+    <div class="set-tabpanel" data-tab="system-backup" role="tabpanel">
+      <!-- System tools (b97 2026-07-17: sidebar "System" submenu removed — destinations linked here) -->
+          <div class="card settings-section">
+            <div class="settings-section-title">🧭 System Tools</div>
+            <div class="set-links">
+              <a href="/admin/system/settings" style="color:var(--c-blue);text-decoration:none">⚙️ System (settings, integrations, backups, security, permissions, audit log)</a>
+              <a href="/admin/data-governance/dashboard" style="color:var(--c-blue);text-decoration:none">🗄️ Data Governance</a>
+              <a href="/roost/access.html?wm=parents/control" style="color:var(--c-blue);text-decoration:none">🔐 Access Control (Cloudflare)</a>
+              <a href="/admin/access" style="color:var(--c-blue);text-decoration:none">🔓 Access</a>
+              <a href="/nav-settings.html" style="color:var(--c-blue);text-decoration:none">🎛️ Sidebar Layout</a>
+              <!-- b230 — the matrix page was linked from nowhere until now. -->
+              <a href="/admin/notifications/settings" style="color:var(--c-blue);text-decoration:none">🔔 Notifications (matrix, devices &amp; quiet hours)</a>
+              <!-- b500 (2026-10-13) — spreadsheet-style bulk editor for roles, qualifications, DBS, right-to-work and training. -->
+              <a href="/roost/people.html?wm=records/records" style="color:var(--c-blue);text-decoration:none">📋 Staff Records (roles, qualifications, DBS &amp; training — bulk edit)</a>
+            </div>
+          </div>
+
+      <!-- On-screen Helpers -->
+          <div class="card settings-section">
+            <div class="settings-section-title">🎛️ On-screen Helpers</div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Show voice / mic button</strong>
+                <span>Floating microphone for quick voice notes (records → transcribes).</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggle-show-mic" aria-label="Show voice mic button">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-label">
+                <strong>Show chatbot</strong>
+                <span>Floating Wren assistant (the bird) in the corner.</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggle-show-chat" aria-label="Show chatbot">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div style="margin-top:10px;font-size:.8rem;color:var(--c-muted)">Saved on this device. You can also hide each widget from the widget itself.</div>
+          </div>
+
+      <!-- Backup & Recovery -->
+          <div class="card settings-section">
+            <div class="settings-section-title">🔒 Backup & Recovery</div>
+            <div id="backup-status-area"><div class="loading-state"><div class="spinner"></div></div></div>
+            <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
+              <button class="btn btn-ghost" id="run-backup-btn">▶ Run Backup Now</button>
+              <a href="#recovery-guide" id="btn-recovery-guide" class="btn btn-ghost" style="border-color:var(--c-border);color:var(--c-muted)">📖 Recovery Guide</a>
+            </div>
+            <div id="recovery-guide" style="display:none;margin-top:14px;background:var(--c-bg);border:1px solid var(--c-border);border-radius:10px;padding:16px">
+              <div style="font-size:.85rem;font-weight:700;color:var(--c-blue);margin-bottom:10px">Step-by-step recovery</div>
+              <ol style="color:var(--c-muted);font-size:.82rem;line-height:1.8;padding-left:1.4em;margin:0">
+                <li>SSH into the Wren server: <code style="color:var(--c-text);background:var(--c-surface-solid);padding:1px 6px;border-radius:4px">ssh owner@your-server</code></li>
+                <li>Run: <code style="color:var(--c-text);background:var(--c-surface-solid);padding:1px 6px;border-radius:4px">bash /app/scripts/recover.sh</code></li>
+                <li>Confirm when prompted — the script lists available snapshots and restores the latest</li>
+                <li>Containers restart automatically after restore</li>
+                <li>If database is unrecoverable, restore from USB drive: <code style="color:var(--c-text);background:var(--c-surface-solid);padding:1px 6px;border-radius:4px">rsync -a /media/wren-backup/ /app-backups/</code></li>
+                <li>Contact Wren support if USB is also unavailable</li>
+              </ol>
+            </div>
+          </div>
+
+      <!-- System Info -->
+          <div class="card settings-section">
+            <div class="settings-section-title">🖥️ System</div>
+            <div id="sys-info"><div class="loading-state"><div class="spinner"></div></div></div>
+          </div>
+
+      <!-- b403 (2026-10-06, ported 2026-10-17) — a visible front end for the b242 nav_layout "hidden"
+               rows, which had no admin screen at all (built, never wired to a UI).
+               Presentation only — hiding a tile here never touches the API gate; see
+               src/routes/nav-layout.js's PRESENTATION, NOT SECURITY comment. -->
+          <div class="card settings-section" id="hidden-nav-items-card">
+            <div class="settings-section-title">🙈 Hidden menu items</div>
+            <div style="font-size:.82rem;color:var(--c-muted);line-height:1.6;margin-bottom:14px">
+              Items hidden from the EY app's More menu for everyone. The page still works if someone
+              has the link — this only removes the tile. Un-hide to bring one back.
+            </div>
+            <div id="hidden-nav-items-list"><div class="loading-state"><div class="spinner"></div></div></div>
+          </div>
+
+    <!-- b584 — settings/index.html (the EyLog-style "Settings hub") is now a redirect
+         stub to this page (see its own file for the full before/after link table in
+         the b584 build notes). Its 17 categories either duplicated a tab here or
+         pointed at a separate admin tool — not a settings form — those outbound
+         links are kept working here so nothing it pointed at becomes unreachable. -->
+    <div class="card settings-section" id="settings-quick-links-card">
+      <div class="settings-section-title">🗂️ More admin tools</div>
+      <div style="font-size:.78rem;color:var(--c-muted);margin-bottom:12px">
+        Not settings — these are the other tools the old Settings hub (settings/index.html) linked out to.
+      </div>
+      <div class="set-links">
+        <a href="/roost/system.html?wm=setup/setup" style="color:var(--c-blue);text-decoration:none">🏫 Opening hours &amp; first-run setup</a>
+        <a href="/roost/people.html?wm=list/overview" style="color:var(--c-blue);text-decoration:none">🧑‍🤝‍🧑 Staff Overview</a>
+        <a href="/admin/permissions" style="color:var(--c-blue);text-decoration:none">🔑 Permissions matrix</a>
+        <a href="/roost/learning.html?wm=observations/all" style="color:var(--c-blue);text-decoration:none">📝 Observations (data entry)</a>
+        <a href="/roost/planning.html?wm=termly/plan" style="color:var(--c-blue);text-decoration:none">📅 Planning (termly)</a>
+        <a href="/roost/money.html?wm=funding/manager&full=1&amp;tab=allocation" style="color:var(--c-blue);text-decoration:none">💷 Allocate children to a funding period</a>
+        <a href="/roost/money.html?wm=fees/schedule" style="color:var(--c-blue);text-decoration:none">🧾 Fee schedule &amp; extras</a>
+        <a href="/admin/finance#invoices" style="color:var(--c-blue);text-decoration:none">🧾 Invoices &amp; billing</a>
+        <a href="/roost/curriculum.html?wm=framework/fledge" style="color:var(--c-blue);text-decoration:none">📚 Fledge — our progress framework</a>
+        <a href="/roost/learning.html?wm=trackers/old-phonics" style="color:var(--c-blue);text-decoration:none">🔤 Phonics scheme setting</a>
+        <a href="/roost/learning.html?wm=reports/old-reports" style="color:var(--c-blue);text-decoration:none">📊 Reports</a>
+        <a href="/roost/learning.html?wm=reports/old-reports&tab=write" style="color:var(--c-blue);text-decoration:none">🧾 Report templates (write/generate)</a>
+        <a href="/roost/accidents.html?wm=children" style="color:var(--c-blue);text-decoration:none">🩹 Incidents (data entry &amp; review)</a>
+        <a href="/roost/system.html?wm=setup/modules" style="color:var(--c-blue);text-decoration:none">🧩 Module Builder</a>
+        <a href="/roost/accidents.html?wm=medicine" style="color:var(--c-blue);text-decoration:none">💊 Medicine Records</a>
+        <a href="/roost/feedback.html?wm=parents/app" style="color:var(--c-blue);text-decoration:none">👨‍👩‍👧 Parent app feedback</a>
+      </div>
+    </div>
+    </div>
+    </div>
+
+    <div class="settings-save-row">
+          <button class="btn btn-primary" id="btn-save-bottom" style="flex:1;padding:14px">Save All Settings</button>
+        </div>
+  </div>
+</div>
+
+<script>
+let currentSettings = {};
+// b584 — tabs below call into this registry once, the first time each tab is opened,
+// instead of every tab's content fetching on page load.
+window.__settingsLazyInit = window.__settingsLazyInit || {};
+
+function updateRemoteBadge() {
+  const on = document.getElementById('toggle-remote-access').checked;
+  const badge = document.getElementById('remote-access-badge');
+  badge.textContent = on ? '✓ Remote — Full access' : '✕ Remote — HR only';
+  badge.className = on ? 'network-badge badge-tailscale' : 'network-badge badge-remote';
+}
+
+function fillParentsIcalFromId() {
+  const id = currentSettings && currentSettings['gcal_calendar_id'];
+  if (!id) { alert('No nursery calendar id is stored yet.'); return; }
+  document.getElementById('setting-parents_calendar_ical_url').value =
+    'https://calendar.google.com/calendar/ical/' + encodeURIComponent(id) + '/public/basic.ics';
+  alert('Filled in (not saved yet). This only works if that calendar is set to public — otherwise paste its "secret address in iCal format". Then Save.');
+}
+
+async function loadSettings() {
+  try {
+    currentSettings = await Wren.api('/api/admin/settings');
+    // Apply to form fields
+    for (const [key, value] of Object.entries(currentSettings)) {
+      const el = document.getElementById('setting-'+key);
+      if (el) el.value = value;
+    }
+    // Access control toggle
+    const remoteAccess = currentSettings['remote_full_access'] === 'true';
+    document.getElementById('toggle-remote-access').checked = remoteAccess;
+    updateRemoteBadge();
+    // b393 — parents-see-next-steps toggle (same pattern as remote access above)
+    document.getElementById('toggle-ns-parents').checked = currentSettings['parents_see_next_steps'] === 'true';
+    // b399 — both default ON: absent/anything-but-'false' reads as checked.
+    document.getElementById('toggle-enquiry-ack').checked = currentSettings['enquiry_ack_email_enabled'] !== 'false';
+    // parentdetails-20261023: read-only here (switched on Missing details, after a preview)
+    document.getElementById('nudge-state').textContent = currentSettings['detail_nudge_enabled'] === 'true'
+      ? (currentSettings['detail_nudge_dry_run'] === 'false' ? 'ON, sending' : 'ON, dry run') : 'OFF';
+    document.querySelectorAll('[data-new-rule]').forEach(el => { el.checked = currentSettings[el.dataset.newRule] === 'on'; });
+    document.getElementById('isearch-state').textContent = currentSettings['detail_inbox_search_enabled'] === 'true' ? 'ON' : 'OFF';
+    document.getElementById('toggle-enquiry-app-mode').checked = currentSettings['enquiry_app_mode_enabled'] !== 'false';
+    // b424 — default OFF (opposite convention from the two toggles above), so read === 'true'.
+    document.getElementById('toggle-admissions-auto-apply').checked = currentSettings['admissions_auto_apply_email_moves'] === 'true';
+  } catch(e) {
+    Wren.toast('Failed to load settings', 'error');
+  }
+}
+
+document.addEventListener('change', async e => {
+  const key = e.target.dataset && e.target.dataset.newRule; if (!key) return;
+  const on = e.target.checked; e.target.disabled = true;
+  try { await Wren.api('/api/admin/settings', { method: 'POST', body: { [key]: on ? 'on' : 'off' } }); Wren.toast(on ? 'Turned on' : 'Turned off', 'success'); }
+  catch (err) { e.target.checked = !on; Wren.toast((err && err.error) || 'That did not save', 'error'); }
+  e.target.disabled = false;
+});
+
+async function saveAll() {
+  const updates = {
+    remote_full_access: document.getElementById('toggle-remote-access').checked ? 'true' : 'false',
+    // b393 — parents_see_next_steps is a checkbox, not a setting-* text input, same reason remote_full_access is listed here
+    parents_see_next_steps: document.getElementById('toggle-ns-parents').checked ? 'true' : 'false',
+    // b399 — enquiry ack email + enquiry-mode toggles, same reason
+    enquiry_ack_email_enabled: document.getElementById('toggle-enquiry-ack').checked ? 'true' : 'false',
+    enquiry_app_mode_enabled: document.getElementById('toggle-enquiry-app-mode').checked ? 'true' : 'false',
+    // b424 — admissions pipeline email-suggestion auto-apply, same reason the others are here
+    admissions_auto_apply_email_moves: document.getElementById('toggle-admissions-auto-apply').checked ? 'true' : 'false'
+  };
+  // Collect all text inputs/textareas with setting- prefix
+  document.querySelectorAll('[id^="setting-"]').forEach(el => {
+    const key = el.id.replace('setting-', '');
+    updates[key] = el.value;
+  });
+  try {
+    await Wren.api('/api/admin/settings', { method: 'POST', body: updates });
+    Wren.toast('Settings saved ✓', 'success');
+  } catch(e) { Wren.toast(e.error || 'Failed to save', 'error'); }
+}
+
+async function changePin() {
+  const pin = document.getElementById('new-pin').value;
+  const confirm = document.getElementById('confirm-pin').value;
+  if (pin !== confirm) { Wren.toast('PINs do not match', 'warning'); return; }
+  if (pin.length < 4) { Wren.toast('PIN must be 4+ digits', 'warning'); return; }
+  try {
+    await Wren.api('/api/auth/set-my-pin', { method: 'POST', body: { pin } });
+    Wren.toast('PIN updated ✓ — signing out', 'success');
+    setTimeout(() => Wren.logout(), 2000);
+  } catch(e) { Wren.toast('Failed', 'error'); }
+}
+
+async function loadSysInfo() {
+  try {
+    const edition = await Wren.api('/api/edition');
+    document.getElementById('sys-info').innerHTML = `
+      <div class="set-facts">
+        <div><span style="color:var(--c-muted)">Edition:</span> <strong>${edition.edition}</strong></div>
+        <div><span style="color:var(--c-muted)">Schema:</span> <strong>${edition.schema}</strong></div>
+        <div><span style="color:var(--c-muted)">Demo mode:</span> <strong>${edition.demo ? 'Yes' : 'No'}</strong></div>
+        <div><span style="color:var(--c-muted)">Server time:</span> <strong>${new Date().toLocaleString('en-GB')}</strong></div>
+      </div>`;
+  } catch(e) {}
+}
+
+/* b200 fix — these four ran immediately, but wren-shell-v2.js is loaded with
+   `defer`, so `Wren` did not exist yet. The resulting "Wren is not defined"
+   ReferenceError aborted the REST of this inline script, which is where the
+   Save / Change PIN / Run Backup / Recovery-guide click handlers are wired
+   (they are ~100 lines below). Net effect on /settings.html: nothing loaded and
+   every button was dead. Same wren:ready guard the rest of this file already
+   uses (see loadAwayMode below), per CLAUDE.md rule 7. */
+function _b200Boot() {
+  loadSettings();
+  loadSysInfo();
+  loadBackupStatus();
+  loadRooms();
+}
+if (window._wrenReady) _b200Boot(); else document.addEventListener('wren:ready', _b200Boot);
+
+async function loadBackupStatus() {
+  try {
+    const d = await Wren.api('/api/admin/backup-status');
+    const el = document.getElementById('backup-status-area');
+    if (d.error) { el.innerHTML = `<div class="alert alert-warning">${d.error}</div>`; return; }
+    const usbBadge = d.usb_mounted
+      ? `<span style="color:var(--c-ok);font-weight:700">✅ Connected & synced</span>`
+      : `<span style="color:var(--c-warn);font-weight:700">⚠️ Not connected</span>`;
+    el.innerHTML = `
+      <div class="set-stats">
+        <div style="background:var(--c-bg);border:1px solid var(--c-border);border-radius:8px;padding:12px;text-align:center">
+          <div style="font-size:1.6rem;font-weight:800;color:var(--c-blue)">${d.snapshots}</div>
+          <div style="font-size:.72rem;color:var(--c-muted);text-transform:uppercase;letter-spacing:.05em">Daily Snapshots</div>
+        </div>
+        <div style="background:var(--c-bg);border:1px solid var(--c-border);border-radius:8px;padding:12px;text-align:center">
+          <div style="font-size:1.6rem;font-weight:800;color:var(--c-blue)">${d.weekly_snapshots}</div>
+          <div style="font-size:.72rem;color:var(--c-muted);text-transform:uppercase;letter-spacing:.05em">Weekly Snapshots</div>
+        </div>
+        <div style="background:var(--c-bg);border:1px solid var(--c-border);border-radius:8px;padding:12px;text-align:center">
+          <div style="font-size:1.3rem;font-weight:800;color:var(--c-ok)">${d.total_size||'—'}</div>
+          <div style="font-size:.72rem;color:var(--c-muted);text-transform:uppercase;letter-spacing:.05em">Total Size</div>
+        </div>
+      </div>
+      <div style="font-size:.82rem;margin-bottom:6px"><span style="color:var(--c-muted)">USB drive:</span> ${usbBadge}</div>
+      ${d.can_run_now === false ? `<div style="font-size:.85rem;margin-bottom:8px;color:var(--c-text)">Backups run on their own, so there is nothing to press here. Last one: <strong>${d.last_backup_at ? new Date(d.last_backup_at).toLocaleString('en-GB', { timeZone: 'Europe/London', dateStyle: 'medium', timeStyle: 'short' }) : 'not visible from here'}</strong>.</div>` : ''}
+      <div style="font-size:.82rem;margin-bottom:6px"><span style="color:var(--c-muted)">Next run:</span> <span style="color:var(--c-text)">${d.next_run}</span></div>
+      <div style="font-size:.82rem;margin-bottom:6px"><span style="color:var(--c-muted)">Latest snapshot:</span> <span style="color:var(--c-text)">${d.latest_date||'—'} (${d.latest_size||'—'})</span></div>
+      <div style="margin-top:12px">
+        <div style="font-size:.72rem;font-weight:700;color:var(--c-muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Last backup log</div>
+        <pre style="font-size:.75rem;color:var(--c-muted);background:var(--c-bg);border:1px solid var(--c-border);border-radius:6px;padding:10px;margin:0;white-space:pre-wrap;word-break:break-all;max-height:120px;overflow-y:auto">${d.last_log||'No log yet'}</pre>
+      </div>
+    `;
+    if (d.can_run_now === false) document.getElementById('run-backup-btn').style.display = 'none';
+  } catch (e) {
+    document.getElementById('backup-status-area').innerHTML = '<div style="color:var(--c-muted);font-size:.85rem">Backup status unavailable</div>';
+  }
+}
+
+async function runBackup() {
+  const btn = document.getElementById('run-backup-btn');
+  btn.disabled = true;
+  btn.textContent = '⏳ Starting...';
+  try {
+    await Wren.api('/api/admin/run-backup', { method: 'POST', body: {} });
+    Wren.toast('Backup started in background — check log in ~60 seconds', 'success');
+    btn.textContent = '✅ Backup started';
+    setTimeout(() => { btn.textContent = '▶ Run Backup Now'; btn.disabled = false; loadBackupStatus(); }, 65000);
+  } catch (e) {
+    Wren.toast('Failed to start backup: ' + (e.error||'error'), 'error');
+    btn.textContent = '▶ Run Backup Now';
+    btn.disabled = false;
+  }
+}
+
+function toggleRecovery(e) {
+  if (e) e.preventDefault();
+  const el = document.getElementById('recovery-guide');
+  el.style.display = el.style.display === 'none' ? 'block' : 'none';
+}
+
+async function loadRooms() {
+  try {
+    const rooms = await Wren.api('/api/admin/rooms');
+    const container = document.getElementById('rooms-list');
+    container.innerHTML = rooms.map(r => `
+      <div class="set-room-row">
+        <div>
+          <label style="font-size:.7rem;color:var(--c-muted);display:block;margin-bottom:3px">Room name</label>
+          <input type="text" class="form-control" id="room-name-${r.id}" value="${r.display_name||r.name}" style="font-size:.85rem">
+        </div>
+        <div>
+          <label style="font-size:.7rem;color:var(--c-muted);display:block;margin-bottom:3px">Capacity</label>
+          <input type="number" class="form-control" id="room-cap-${r.id}" value="${r.capacity}" min="1" max="100" style="font-size:.85rem">
+        </div>
+        <button class="btn btn-ghost set-room-save" style="padding:7px 14px;font-size:.78rem" data-h-click="9dcc4.2" data-hv0="${r.id}">Save</button>
+      </div>
+    `).join('');
+  } catch(e) {
+    Wren.toast('Failed to load rooms', 'error');
+  }
+}
+
+window.saveRoom = async function(roomId) {
+  const name = document.getElementById('room-name-'+roomId).value.trim();
+  const capacity = parseInt(document.getElementById('room-cap-'+roomId).value);
+  if (!name || !capacity) { Wren.toast('Name and capacity required', 'warning'); return; }
+  try {
+    await Wren.api('/api/admin/rooms/'+roomId, { method: 'PUT', body: { display_name: name, capacity } });
+    Wren.toast('Room updated ✓', 'success');
+  } catch(e) {
+    Wren.toast(e.error || 'Failed to update room', 'error');
+  }
+};
+
+document.getElementById('btn-save-top').addEventListener('click', saveAll);
+document.getElementById('btn-save-bottom').addEventListener('click', saveAll);
+document.getElementById('toggle-remote-access').addEventListener('change', updateRemoteBadge);
+document.getElementById('btn-change-pin').addEventListener('click', changePin);
+document.getElementById('run-backup-btn').addEventListener('click', runBackup);
+document.getElementById('btn-recovery-guide').addEventListener('click', toggleRecovery);
+
+// Away Mode
+(function() {
+  const toggle = document.getElementById('away-active');
+  const fields = document.getElementById('away-fields');
+  const badge  = document.getElementById('away-status-badge');
+  const lastEl = document.getElementById('away-last-updated');
+  const minDate = new Date().toISOString().slice(0,10);
+  document.getElementById('away-return-date').setAttribute('min', minDate);
+
+  function setAwayUI(active) {
+    fields.style.opacity = active ? '1' : '0.5';
+    fields.querySelectorAll('input,select').forEach(el => el.disabled = !active);
+    badge.style.display = active ? 'block' : 'none';
+    if (active) {
+      badge.innerHTML = '<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 12px;background:color-mix(in srgb,var(--c-orange) 15%,transparent);border:1px solid color-mix(in srgb,var(--c-orange) 30%,transparent);border-radius:6px;font-size:.8rem;color:color-mix(in srgb,var(--c-orange) 72%,var(--c-text));font-weight:600">🏖️ Away mode will be ACTIVE when you click Apply</span>';
+    }
+  }
+
+  toggle.addEventListener('change', () => setAwayUI(toggle.checked));
+
+  async function loadAwayMode() {
+    try {
+      const d = await Wren.api('/api/away-mode');
+      toggle.checked = d.active;
+      if (d.return_date) document.getElementById('away-return-date').value = d.return_date.slice(0,10);
+      if (d.cover_person_id) document.getElementById('away-cover-person').value = String(d.cover_person_id);
+      // Reflect saved per-action toggles (default ON when the field is absent)
+      document.getElementById('away-notify-callers').checked = d.notify_callers !== false;
+      document.getElementById('away-set-ooo').checked        = d.set_ooo        !== false;
+      document.getElementById('away-email-team').checked      = d.email_team     !== false;
+      document.getElementById('away-show-banner').checked     = d.show_banner    !== false;
+      if (d.updated_at) {
+        const who = d.updated_by_name || 'someone';
+        lastEl.textContent = `Last changed by ${who} on ${new Date(d.updated_at).toLocaleDateString('en-GB')}`;
+      }
+      if (d.active) {
+        badge.style.display = 'block';
+        badge.innerHTML = '<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 12px;background:color-mix(in srgb,var(--c-danger) 10%,transparent);border:1px solid color-mix(in srgb,var(--c-danger) 30%,transparent);border-radius:6px;font-size:.8rem;color:color-mix(in srgb,var(--c-danger) 72%,var(--c-text));font-weight:600">🏖️ AWAY MODE IS ACTIVE — Aria is in away mode now</span>';
+      }
+      setAwayUI(d.active);
+    } catch(e) { console.error('away mode load error', e); }
+  }
+
+  document.getElementById('btn-apply-away-mode').addEventListener('click', async () => {
+    const active = toggle.checked;
+    const returnDate = document.getElementById('away-return-date').value;
+    const coverPersonId = document.getElementById('away-cover-person').value;
+    if (active && !returnDate) { Wren.toast('Return date is required when away mode is ON', 'warning'); return; }
+    const btn = document.getElementById('btn-apply-away-mode');
+    btn.disabled = true; btn.textContent = '⏳ Saving...';
+    try {
+      const res = await Wren.api('/api/away-mode', {
+        method: 'PUT',
+        body: {
+          active,
+          return_date: returnDate || null,
+          cover_person_id: coverPersonId ? parseInt(coverPersonId) : null,
+          notify_callers: document.getElementById('away-notify-callers').checked,
+          set_ooo:        document.getElementById('away-set-ooo').checked,
+          email_team:     document.getElementById('away-email-team').checked,
+          show_banner:    document.getElementById('away-show-banner').checked,
+        }
+      });
+      const eff = (res && res.effects) || {};
+      const badge = document.getElementById('away-status-badge');
+      if (active) {
+        const bits = [
+          eff.cover ? `📞 James/phone: callers pointed to <strong>${eff.cover.name}</strong> (${eff.cover.role}${eff.cover.room ? ', ' + eff.cover.room : ''})` : '',
+          eff.ooo && eff.ooo.set ? '📧 Out-of-office set on your mailbox' : (eff.ooo && eff.ooo.error ? '⚠️ OOO not set — ' + eff.ooo.error : ''),
+          eff.staff && eff.staff.sent != null ? `👥 ${eff.staff.sent} staff emailed` : (eff.staff && eff.staff.error ? '⚠️ staff email failed' : ''),
+        ].filter(Boolean);
+        badge.style.display = 'block';
+        badge.innerHTML = `<div style="padding:12px 14px;background:var(--c-surface-2);border:1px solid #166534;border-radius:8px;color:var(--c-text);font-size:.82rem;line-height:1.7">${bits.map(b=>'<div>'+b+'</div>').join('')}</div>`;
+        Wren.toast('🏖️ Away mode ON', 'success');
+      } else {
+        badge.style.display = 'none';
+        Wren.toast('✅ Away mode OFF — out-of-office cleared, James back to normal', 'success');
+      }
+      await loadAwayMode();
+    } catch(e) {
+      Wren.toast(e.error || 'Failed to update away mode', 'error');
+    } finally {
+      btn.disabled = false; btn.textContent = 'Apply Away Mode';
+    }
+  });
+
+  // Rule-7 pattern: wait for the shell (Wren.api) before first load.
+  if (window._wrenReady) loadAwayMode(); else document.addEventListener('wren:ready', loadAwayMode);
+})();
+
+// Inbox drafting (b486, 2026-10-12)
+(function() {
+  const card = document.getElementById('inbox-draft-settings-card');
+  if (!card) return;
+
+  async function loadInboxSettings() {
+    try {
+      const d = await Wren.api('/api/comms/inbox/settings');
+      const r = card.querySelector(`input[name="inbox-settings-mode"][value="${d.mode || 'full'}"]`);
+      if (r) r.checked = true;
+      const t = document.getElementById('inbox-draft-timeout-s');
+      if (t) t.value = d.timeout_s || 300;
+    } catch (e) { console.error('inbox settings load error', e); }
+  }
+
+  document.getElementById('btn-inbox-settings-save').addEventListener('click', async () => {
+    const mode = card.querySelector('input[name="inbox-settings-mode"]:checked')?.value || 'full';
+    const timeoutS = parseInt(document.getElementById('inbox-draft-timeout-s').value, 10) || 300;
+    const btn = document.getElementById('btn-inbox-settings-save');
+    btn.disabled = true; btn.textContent = '⏳ Saving...';
+    try {
+      await Wren.api('/api/comms/inbox/settings', { method: 'PUT', body: { mode, timeout_s: timeoutS } });
+      const saved = document.getElementById('inbox-settings-saved');
+      if (saved) saved.textContent = 'Saved ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+      Wren.toast('Inbox settings saved', 'success');
+    } catch (e) {
+      Wren.toast(e.error || e.message || 'Could not save — are you on the shared inbox manager list?', 'error');
+    } finally {
+      btn.disabled = false; btn.textContent = 'Save';
+    }
+  });
+
+  if (window._wrenReady) loadInboxSettings(); else document.addEventListener('wren:ready', loadInboxSettings);
+})();
+
+// Council Data Sharing (b378, 2026-10-01)
+(function() {
+  const enabledToggle = document.getElementById('council-sharing-enabled');
+  const fields         = document.getElementById('council-sharing-fields');
+  const keyStatus       = document.getElementById('council-sharing-key-status');
+  const termEl          = document.getElementById('council-sharing-term');
+  const previewEl        = document.getElementById('council-sharing-preview');
+
+  function setFieldsEnabled(on) {
+    fields.style.opacity = on ? '1' : '0.6';
+  }
+  enabledToggle.addEventListener('change', () => setFieldsEnabled(enabledToggle.checked));
+
+  async function loadStatus() {
+    try {
+      const d = await Wren.api('/api/council-sharing/status');
+      enabledToggle.checked = d.enabled;
+      document.getElementById('council-sharing-slug').value = d.council_slug || 'ealing';
+      document.getElementById('council-sharing-show-name').checked = d.show_setting_name;
+      keyStatus.textContent = d.has_api_key ? `Key on file, ending …${d.api_key_suffix}` : 'No API key saved yet.';
+      termEl.textContent = d.term ? `Current term: ${d.term.label}` : '';
+      setFieldsEnabled(d.enabled);
+    } catch (e) {
+      // b762: the council-sharing route was retired on 6 Oct 2026 and answers 404, so this card's switch, key box and
+      // buttons did nothing. With no route the card is hidden; it comes back by itself if the route ever does.
+      const card = document.getElementById('council-sharing-card');
+      if (card) card.style.display = 'none';
+    }
+  }
+
+  document.getElementById('btn-council-preview').addEventListener('click', async () => {
+    try {
+      const d = await Wren.api('/api/council-sharing/status');
+      previewEl.style.display = 'block';
+      previewEl.textContent = JSON.stringify(d.preview, null, 2);
+    } catch (e) { Wren.toast(e.error || 'Could not build preview', 'error'); }
+  });
+
+  document.getElementById('btn-council-save').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-council-save');
+    btn.disabled = true;
+    try {
+      const apiKeyInput = document.getElementById('council-sharing-api-key');
+      await Wren.api('/api/council-sharing/configure', {
+        method: 'POST',
+        body: {
+          enabled: enabledToggle.checked,
+          council_slug: document.getElementById('council-sharing-slug').value.trim() || 'ealing',
+          show_setting_name: document.getElementById('council-sharing-show-name').checked,
+          api_key: apiKeyInput.value.trim() || undefined,
+        },
+      });
+      apiKeyInput.value = '';
+      Wren.toast('✅ Council sharing settings saved', 'success');
+      await loadStatus();
+    } catch (e) {
+      Wren.toast(e.error || 'Failed to save', 'error');
+    } finally { btn.disabled = false; }
+  });
+
+  document.getElementById('btn-council-push-now').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-council-push-now');
+    btn.disabled = true; btn.textContent = '⏳ Sending...';
+    try {
+      const d = await Wren.api('/api/council-sharing/push-now', { method: 'POST' });
+      Wren.toast(`✅ Sent totals for ${d.term}`, 'success');
+    } catch (e) {
+      Wren.toast(e.error || 'Push failed — check the API key', 'error');
+    } finally { btn.disabled = false; btn.textContent = 'Push now'; }
+  });
+
+  document.getElementById('btn-council-stop').addEventListener('click', async () => {
+    const alsoDelete = document.getElementById('council-sharing-delete-past').checked;
+    if (!confirm(alsoDelete
+      ? 'Stop sharing AND delete our past submissions from the council hub?'
+      : 'Stop sharing with the council? (Past submissions stay on the council hub unless you also tick "also delete".)')) return;
+    try {
+      const d = await Wren.api('/api/council-sharing/stop-sharing', { method: 'POST', body: { delete_past_submissions: alsoDelete } });
+      Wren.toast(d.deleted ? '✅ Sharing stopped and past submissions deleted' : '✅ Sharing stopped', 'success');
+      await loadStatus();
+    } catch (e) { Wren.toast(e.error || 'Failed to stop sharing', 'error'); }
+  });
+
+  if (window._wrenReady) loadStatus(); else document.addEventListener('wren:ready', loadStatus);
+})();
+
+// Device enrolment enforcement (b97 2026-07-17). One master-ish toggle: reflects the
+// four per-portal keys (checked only when ALL are on) and flips them together via the
+// existing endpoints the device middleware already reads (ladn.settings device_enforce_*).
+// Default stays OFF/log-only; env DEVICE_ENFORCE remains the hard kill-switch.
+(function () {
+  var cb = document.getElementById('toggle-device-enforce');
+  var statusEl = document.getElementById('device-enforce-status');
+  if (!cb) return;
+  var PORTALS = ['ey', 'admin', 'parents', 'hr'];
+  function load() {
+    Wren.api('/api/devices/status').then(function (st) {
+      if (!st || !st.portals) return;
+      var on = PORTALS.filter(function (p) { return (st.portals[p] || {}).toggle === 'on'; });
+      cb.checked = on.length === PORTALS.length;
+      var mixed = on.length > 0 && on.length < PORTALS.length;
+      statusEl.innerHTML =
+        (st.master
+          ? '<span style="color:var(--c-danger);font-weight:600">Env master ON — the toggle is live.</span>'
+          : 'Env master <code>DEVICE_ENFORCE</code> is OFF — saved, but everything stays log-only.') +
+        (mixed ? ' <span style="color:var(--c-orange)">Mixed per-portal state (' + on.join(', ') + ' on) — see Enrolled Devices below for per-portal control.</span>' : '');
+    }).catch(function () { statusEl.textContent = 'Could not load device enforcement status.'; });
+  }
+  cb.addEventListener('change', function () {
+    var state = cb.checked ? 'on' : 'off';
+    cb.disabled = true;
+    Promise.all(PORTALS.map(function (p) {
+      return Wren.api('/api/devices/enforce', { method: 'POST', body: { portal: p, state: state } });
+    })).then(function () {
+      Wren.toast('Device enforcement ' + state.toUpperCase() + ' for all portals' + (state === 'on' ? ' (still log-only until env master DEVICE_ENFORCE is on)' : ''), 'success');
+    }).catch(function (e) {
+      Wren.toast((e && e.error) || 'Failed to update device enforcement', 'error');
+    }).then(function () { cb.disabled = false; load(); });
+  });
+  // Rule-7 pattern: wait for the shell (Wren.api) before first load.
+  if (window._wrenReady) load(); else document.addEventListener('wren:ready', load);
+})();
+
+// Enrolled Devices — b589 (2026-11-11). Ported from System → Security
+// (editions/admin/public/sections/system.html), which pointed here afterwards.
+// Same APIs as the blunt toggle above (GET /api/devices/status + POST
+// /api/devices/enforce), plus the device list/enrol/revoke that toggle never had.
+(function () {
+  var listEl = document.getElementById('dev-list');
+  if (!listEl) return;
+  function escDev(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  async function loadDev() {
+    try {
+      var ed = await Wren.api('/api/edition');
+      var on = ed.device_enforce === 'true';
+      document.getElementById('dev-enforce-row').innerHTML = on
+        ? '<span style="display:inline-flex;align-items:center;gap:6px;padding:5px 12px;background:var(--c-danger-soft,var(--c-surface-2));border:1px solid var(--c-danger);border-radius:6px;font-size:.8rem;color:var(--c-danger);font-weight:700">🔒 Enforcing — only enrolled devices reach child data</span>'
+        : '<span style="display:inline-flex;align-items:center;gap:6px;padding:5px 12px;background:var(--c-ok-soft,var(--c-surface-2));border:1px solid var(--c-ok);border-radius:6px;font-size:.8rem;color:var(--c-ok);font-weight:700">🟢 Log-only — nothing blocked yet. Enrol devices, then ask to switch on enforcement.</span>';
+    } catch (e) { /* status line only */ }
+    try {
+      var d = await Wren.api('/api/devices'); if (!Array.isArray(d)) d = d.devices || [];
+      if (!d.length) { listEl.innerHTML = '<div style="color:var(--c-muted);font-size:.85rem">No devices enrolled yet.</div>'; return; }
+      var head = ['Label', 'Type', 'Status', 'Last seen', ''].map(function (h) {
+        return '<th style="text-align:left;padding:8px 10px;color:var(--c-muted);font-size:.7rem;text-transform:uppercase;border-bottom:1px solid var(--c-border)">' + h + '</th>';
+      }).join('');
+      var body = d.map(function (x) {
+        var isTablet = x.device_type === 'ey_tablet';
+        var pill = '<span style="font-size:.72rem;font-weight:700;padding:2px 8px;border-radius:4px;background:' + (isTablet ? 'var(--c-blue-soft,var(--c-surface-2));color:var(--c-blue)' : 'var(--c-purple-soft,var(--c-surface-2));color:var(--c-purple)') + '">' + (isTablet ? 'EY Tablet' : 'Admin PC') + '</span>';
+        var st = x.revoked ? '<span style="color:var(--c-danger);font-weight:700">Revoked</span>' : '<span style="color:var(--c-ok);font-weight:700">Active</span>';
+        var seen = x.last_seen_at ? new Date(x.last_seen_at).toLocaleString('en-GB') : '—';
+        var act = x.revoked ? '' : '<button class="btn btn-sm btn-ghost" data-rev="' + x.id + '" style="padding:3px 10px;font-size:.75rem;border-color:var(--c-danger);color:var(--c-danger)">Revoke</button>';
+        return '<tr><td style="padding:8px 10px;border-bottom:1px solid var(--c-border);color:var(--c-text)">' + escDev(x.label) + '</td><td style="padding:8px 10px;border-bottom:1px solid var(--c-border)">' + pill + '</td><td style="padding:8px 10px;border-bottom:1px solid var(--c-border)">' + st + '</td><td style="padding:8px 10px;border-bottom:1px solid var(--c-border);color:var(--c-muted);white-space:nowrap">' + seen + '</td><td style="padding:8px 10px;border-bottom:1px solid var(--c-border)">' + act + '</td></tr>';
+      }).join('');
+      listEl.innerHTML = '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:.82rem"><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>';
+    } catch (e) { listEl.innerHTML = '<div style="color:var(--c-muted);font-size:.85rem">Could not load devices.</div>'; }
+  }
+  async function enrolPc() {
+    var label = prompt('Label for this device (e.g. "the deputy Chromebook"):', 'Admin PC'); if (!label) return;
+    try {
+      var r = await Wren.api('/api/devices/enrol', { method: 'POST', body: { label: label, device_type: 'admin_pc' } });
+      localStorage.setItem('wrenDevice', r.token);
+      Wren.toast('This computer is now enrolled as an Admin PC ✓', 'success');
+      loadDev();
+    } catch (e) { Wren.toast(e.error || 'Enrol failed', 'error'); }
+  }
+  async function revDev(id) {
+    if (!confirm('Revoke this device? It will lose access when enforcement is on.')) return;
+    try { await Wren.api('/api/devices/' + id + '/revoke', { method: 'POST', body: {} }); Wren.toast('Device revoked', 'success'); loadDev(); }
+    catch (e) { Wren.toast(e.error || 'Revoke failed', 'error'); }
+  }
+  var enrolBtn = document.getElementById('btn-dev-enrol-pc'); if (enrolBtn) enrolBtn.addEventListener('click', enrolPc);
+  listEl.addEventListener('click', function (e) { var t = e.target.closest('[data-rev]'); if (t) revDev(t.getAttribute('data-rev')); });
+
+  // b97: per-portal enforcement toggles — the granular control the blunt
+  // all-four toggle above (toggle-device-enforce) can't do.
+  var ENF_NAMES = { ey: 'EY tablets (Nest)', admin: 'Roost admin PCs', parents: 'Parents portal', hr: 'HR portal' };
+  async function loadEnforce() {
+    var elT = document.getElementById('dev-enforce-toggles'); if (!elT) return;
+    try {
+      var st = await Wren.api('/api/devices/status');
+      if (!st || !st.portals) { elT.innerHTML = ''; return; }
+      var rows = Object.keys(ENF_NAMES).map(function (p) {
+        var t = st.portals[p] || { toggle: 'off', effective: false };
+        return '<div class="toggle-row"><div class="toggle-label"><strong>' + ENF_NAMES[p] + '</strong><span>' + (t.effective ? 'ENFORCING — unenrolled devices are blocked' : 'Log-only — "would-block" requests are logged, nothing is blocked') + '</span></div><label class="toggle-switch"><input type="checkbox" data-enforce-portal="' + p + '"' + (t.toggle === 'on' ? ' checked' : '') + '><span class="toggle-slider"></span></label></div>';
+      }).join('');
+      elT.innerHTML = '<div style="font-size:.78rem;color:' + (st.master ? 'var(--c-danger)' : 'var(--c-muted)') + ';margin:2px 0 4px">' + escDev(st.master_note || '') + '</div>' + rows;
+      elT.querySelectorAll('[data-enforce-portal]').forEach(function (cb) {
+        cb.addEventListener('change', function () {
+          var p = cb.getAttribute('data-enforce-portal'), state = cb.checked ? 'on' : 'off';
+          cb.disabled = true;
+          Wren.api('/api/devices/enforce', { method: 'POST', body: { portal: p, state: state } })
+            .then(function (r) { Wren.toast('Device enforcement — ' + ENF_NAMES[p] + ': ' + state.toUpperCase() + ((r && r.master) ? '' : ' (log-only until env master DEVICE_ENFORCE is on)'), 'success'); loadEnforce(); })
+            .catch(function (e) { Wren.toast((e && e.error) || 'Failed to update enforcement', 'error'); cb.checked = !cb.checked; cb.disabled = false; });
+        });
+      });
+    } catch (e) { elT.innerHTML = ''; }
+  }
+  if (window._wrenReady) { loadDev(); loadEnforce(); } else document.addEventListener('wren:ready', function () { loadDev(); loadEnforce(); });
+})();
+
+// ── b239 — Parents mailing group vs the children register ───────────────────
+// Renders REFS ONLY (sha256(address)[0..10]@domain). See the comment on the card.
+(function () {
+  var body = document.getElementById('pgr-body');
+  if (!body) return;
+
+  function esc(t) {
+    return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+
+  function stat(n, label, tone) {
+    return '<div class="pgr-stat ' + (tone || '') + '"><b>' + esc(n) + '</b><span>' + esc(label) + '</span></div>';
+  }
+
+  function render(d) {
+    if (!d.ran) {
+      // "Never run" is not "nothing wrong" — say which one it is.
+      body.innerHTML = '<p class="pgr-note">No reconciliation has run yet, so nothing is known either way. '
+        + 'The daily allowlist sync writes one; to run it now:<br><code>' + esc(d.how || '') + '</code></p>';
+      return;
+    }
+    var c = d.counts || {};
+    var orphans = d.orphans || [], missing = d.missing || [];
+    var leavers = orphans.filter(function (o) { return o.classification === 'leaver'; });
+    var unknown = orphans.filter(function (o) { return o.classification === 'unknown_to_wren'; });
+
+    function childLinks(ids) {
+      var list = (ids || []).filter(function (x) { return x != null; });
+      if (!list.length) return 'no child record';
+      return list.map(function (id) {
+        return '<a href="/child-profile.html?id=' + encodeURIComponent(id) + '">child #' + esc(id) + '</a>';
+      }).join(', ');
+    }
+
+    var html = '<div class="pgr-grid">'
+      + stat(c.group_members || 0, 'on the group', '')
+      + stat(c.enrolled_parent_addresses || 0, 'enrolled parents', '')
+      + stat(leavers.length, 'left, still on it', leavers.length ? 'is-red' : 'is-ok')
+      + stat(c.missing || 0, 'enrolled, not on it', (c.missing || 0) ? 'is-red' : 'is-ok')
+      + stat(unknown.length, 'unknown to Wren', unknown.length ? 'is-amber' : 'is-ok')
+      + '</div>';
+
+    if (missing.length) {
+      html += '<div class="pgr-h">Parents of enrolled children who receive no nursery email</div><ul class="pgr-list">';
+      missing.forEach(function (m) {
+        html += '<li><span>' + esc(m.ref) + '</span><em>' + childLinks(m.child_ids) + '</em></li>';
+      });
+      html += '</ul>';
+    }
+    if (leavers.length) {
+      html += '<div class="pgr-h">Former families still on the group</div><ul class="pgr-list">';
+      leavers.forEach(function (o) {
+        html += '<li><span>' + esc(o.ref) + '</span><em>' + childLinks(o.id == null ? [] : [o.id]) + '</em></li>';
+      });
+      html += '</ul>';
+    }
+    if (unknown.length) {
+      html += '<div class="pgr-h">On the group, unknown to Wren</div><ul class="pgr-list">';
+      unknown.forEach(function (o) { html += '<li><span>' + esc(o.ref) + '</span><em>no record</em></li>'; });
+      html += '</ul>';
+    }
+    if (!missing.length && !leavers.length && !unknown.length) {
+      html += '<p class="pgr-note">The group and the register agree. Enquiry and waiting-list families on the '
+        + 'group are expected and are not counted as findings.</p>';
+    }
+
+    html += '<p class="pgr-note" style="margin-top:12px">Last checked '
+      + esc(new Date(d.ran_at).toLocaleString('en-GB'))
+      + ' · ' + esc(d.group_email || '')
+      + (d.ok ? '' : ' · <span style="color:var(--c-amber)">partial run — some sources could not be read</span>')
+      + '<br>Identifiers are pseudonymous refs, not addresses. To resolve one, hash the paste-file on the host '
+      + '(see the header of <code>scripts/sync-gmail-allowlist.js</code>).</p>';
+
+    html += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">'
+      + '<button class="btn btn-sm" id="pgr-sync">Fix it now — sync the group</button>'
+      + '<button class="btn btn-sm btn-ghost" id="pgr-recheck">Re-check</button>'
+      + '</div>'
+      + '<p class="pgr-note" style="margin-top:6px">Syncing adds every parent on the current register to the group '
+      + 'and removes everyone who should not be on it. Nobody is emailed either way.</p>';
+
+    body.innerHTML = html;
+
+    function run(path, btn, label) {
+      var el = document.getElementById(btn);
+      if (!el) return;
+      el.addEventListener('click', function () {
+        var was = el.textContent;
+        el.disabled = true; el.textContent = label;
+        Wren.api(path, { method: 'POST' })
+          .then(function (r) {
+            if (window.Wren && Wren.toast) Wren.toast(r && r.summary ? r.summary : 'Done', 'success');
+            load();
+          })
+          .catch(function (e) {
+            if (window.Wren && Wren.toast) Wren.toast((e && e.error) || 'That did not run', 'error');
+            el.disabled = false; el.textContent = was;
+          });
+      });
+    }
+    run('/api/admin/parents-group-sync', 'pgr-sync', 'Syncing…');
+    run('/api/admin/parents-group-recheck', 'pgr-recheck', 'Checking…');
+  }
+
+  function load() {
+    Wren.api('/api/admin/parents-group-reconciliation')
+      .then(render)
+      .catch(function () { body.textContent = 'Could not load the parents group reconciliation.'; });
+  }
+  // Rule-7 pattern: wait for the shell (Wren.api) before first load.
+  if (window._wrenReady) load(); else document.addEventListener('wren:ready', load);
+})();
+
+// On-screen helper toggles (mic FAB + chatbot). Inverted: checked = visible.
+// Widgets read a HIDDEN flag in localStorage on load ('1' = hidden).
+(function () {
+  var defs = [
+    { id: 'toggle-show-mic',  hiddenKey: 'wren.voiceBtnHidden', widget: 'mic'  },
+    { id: 'toggle-show-chat', hiddenKey: 'wren.chatBtnHidden',  widget: 'chat' },
+  ];
+  defs.forEach(function (t) {
+    var el = document.getElementById(t.id);
+    if (!el) return;
+    el.checked = localStorage.getItem(t.hiddenKey) !== '1';   // default ON (shown)
+    el.addEventListener('change', function () {
+      var visible = el.checked;
+      try { visible ? localStorage.removeItem(t.hiddenKey) : localStorage.setItem(t.hiddenKey, '1'); } catch (_) {}
+      try { document.dispatchEvent(new CustomEvent('wren:set-widget-visibility', { detail: { widget: t.widget, visible: visible } })); } catch (_) {}
+      if (window.Wren && Wren.toast) Wren.toast(visible ? 'Shown' : 'Hidden', 'success');
+    });
+  });
+  document.addEventListener('wren:widget-visibility-changed', function (e) {
+    if (!e || !e.detail) return;
+    var map = { mic: 'toggle-show-mic', chat: 'toggle-show-chat' };
+    var el = document.getElementById(map[e.detail.widget]);
+    if (el) el.checked = !!e.detail.visible;
+  });
+})();
+
+// ── Room Moves (b206, 2026-08-19) ──────────────────────────────────────────
+// Reads and writes all three settings keys through /api/room-moves/config:
+//   room_move_rules · room_move_auto_apply · room_move_notice_weeks
+// The rules are per ROOM PAIR, so Baby → Toddler → Pre-school is two rows here
+// rather than a code change. The upcoming-moves list below is the SAME endpoint
+// Admissions → Transfer window uses — one list, two places.
+(function () {
+  var card = document.getElementById('room-moves-card');
+  if (!card) return;
+  var CFG = null;              // last loaded config (rooms, triggers, timings)
+  var RULES = [];              // working copy, edited in place
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+  var TRIGGER_LABEL = {
+    second_birthday: '2nd birthday',
+    age_months: 'A fixed age (months)',
+    manual: 'Manual only — no automatic date',
+  };
+  var TIMING_LABEL = {
+    on_or_after: 'Monday on or after that day',
+    same_week: 'Monday of that week',
+    week_after: 'Monday of the week after',
+    next_month: 'Start of the next month',
+  };
+
+  function describe(r) {
+    if (r.trigger === 'manual') return 'Moved only when a manager sets a date — no automatic schedule.';
+    var t = r.trigger === 'age_months' ? ((parseInt(r.age_months, 10) || 24) + ' months old') : 'their 2nd birthday';
+    var w = r.timing === 'same_week' ? 'the Monday of that week'
+          : r.timing === 'next_month' ? 'the start of the next month'
+          : r.timing === 'week_after' ? 'the Monday of the week after'
+          : 'the Monday on or after that day';
+    return 'When a child reaches ' + t + ', they move on ' + w + '.';
+  }
+
+  function roomOptions(sel) {
+    return (CFG.rooms || []).map(function (rm) {
+      return '<option value="' + rm.id + '"' + (Number(sel) === rm.id ? ' selected' : '') + '>' + esc(rm.name) + '</option>';
+    }).join('');
+  }
+
+  function renderRules() {
+    var el = document.getElementById('rm-rules');
+    if (!RULES.length) {
+      el.innerHTML = '<div style="color:var(--c-muted);font-size:.82rem;padding:12px;background:var(--c-bg);border:1px solid var(--c-border);border-radius:8px">No rules — add a room pair to start moving children automatically.</div>';
+      return;
+    }
+    el.innerHTML = RULES.map(function (r, i) {
+      return '<div style="background:var(--c-bg);border:1px solid ' + (r.enabled ? 'var(--c-border)' : 'var(--c-border)') + ';border-radius:8px;padding:14px;margin-bottom:10px' + (r.enabled ? '' : ';opacity:.6') + '">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">' +
+          '<input type="text" class="form-control" data-rm-f="label" data-rm-i="' + i + '" value="' + esc(r.label) + '" style="font-size:.9rem;font-weight:700;flex:1;min-width:190px">' +
+          '<label style="font-size:.76rem;color:var(--c-muted);display:flex;align-items:center;gap:6px"><input type="checkbox" data-rm-f="enabled" data-rm-i="' + i + '"' + (r.enabled ? ' checked' : '') + '> Active</label>' +
+          '<button class="btn btn-ghost" style="padding:5px 10px;font-size:.74rem;border-color:var(--c-border);color:var(--c-danger)" data-rm-del="' + i + '">Remove</button>' +
+        '</div>' +
+        '<div class="set-fields">' +
+          field('From room', '<select class="form-control" data-rm-f="from_room_id" data-rm-i="' + i + '">' + roomOptions(r.from_room_id) + '</select>') +
+          field('To room', '<select class="form-control" data-rm-f="to_room_id" data-rm-i="' + i + '">' + roomOptions(r.to_room_id) + '</select>') +
+          field('Trigger', '<select class="form-control" data-rm-f="trigger" data-rm-i="' + i + '">' +
+            (CFG.triggers || []).map(function (t) { return '<option value="' + t + '"' + (r.trigger === t ? ' selected' : '') + '>' + esc(TRIGGER_LABEL[t] || t) + '</option>'; }).join('') + '</select>') +
+          (r.trigger === 'age_months'
+            ? field('Age (months)', '<input type="number" class="form-control" min="1" max="120" data-rm-f="age_months" data-rm-i="' + i + '" value="' + (parseInt(r.age_months, 10) || 24) + '">')
+            : '') +
+          field('Timing', '<select class="form-control" data-rm-f="timing" data-rm-i="' + i + '"' + (r.trigger === 'manual' ? ' disabled' : '') + '>' +
+            (CFG.timings || []).map(function (t) { return '<option value="' + t + '"' + (r.timing === t ? ' selected' : '') + '>' + esc(TIMING_LABEL[t] || t) + '</option>'; }).join('') + '</select>') +
+        '</div>' +
+        '<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:.8rem;color:var(--c-muted)">' +
+          '<input type="checkbox" data-rm-f="auto_apply" data-rm-i="' + i + '"' + (r.auto_apply ? ' checked' : '') + '> ' +
+          'Apply this rule’s moves automatically' +
+        '</label>' +
+        '<div style="margin-top:10px;font-size:.78rem;color:var(--c-blue)">' + esc(describe(r)) + '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function field(label, control) {
+    return '<div><label style="font-size:.7rem;color:var(--c-muted);display:block;margin-bottom:3px">' + label + '</label>' + control + '</div>';
+  }
+
+  // Delegated so re-rendering never loses handlers.
+  document.getElementById('rm-rules').addEventListener('change', function (e) {
+    var t = e.target, f = t.getAttribute('data-rm-f');
+    if (!f) return;
+    var r = RULES[parseInt(t.getAttribute('data-rm-i'), 10)];
+    if (!r) return;
+    if (t.type === 'checkbox') r[f] = t.checked;
+    else if (f === 'from_room_id' || f === 'to_room_id' || f === 'age_months') r[f] = parseInt(t.value, 10);
+    else r[f] = t.value;
+    renderRules();                      // re-render: trigger changes what's shown
+  });
+  document.getElementById('rm-rules').addEventListener('input', function (e) {
+    var t = e.target;
+    if (t.getAttribute('data-rm-f') === 'label') {
+      var r = RULES[parseInt(t.getAttribute('data-rm-i'), 10)];
+      if (r) r.label = t.value;         // no re-render — would steal focus mid-type
+    }
+  });
+  document.getElementById('rm-rules').addEventListener('click', function (e) {
+    var del = e.target.getAttribute && e.target.getAttribute('data-rm-del');
+    if (del == null) return;
+    RULES.splice(parseInt(del, 10), 1);
+    renderRules();
+  });
+
+  document.getElementById('rm-add-rule').addEventListener('click', function () {
+    var rooms = CFG.rooms || [];
+    RULES.push({
+      key: 'rule_' + (RULES.length + 1) + '_' + Math.random().toString(36).slice(2, 6),
+      label: 'New room move',
+      from_room_id: rooms[0] ? rooms[0].id : null,
+      to_room_id: rooms[1] ? rooms[1].id : (rooms[0] ? rooms[0].id : null),
+      trigger: 'second_birthday', age_months: 24, timing: 'on_or_after',
+      auto_apply: true, enabled: true,
+    });
+    renderRules();
+  });
+
+  function renderUpcoming(d) {
+    var el = document.getElementById('rm-upcoming');
+    var moves = (d && d.moves) || [];
+    if (!moves.length) {
+      el.innerHTML = '<div style="color:var(--c-muted);font-size:.82rem;padding:12px;background:var(--c-bg);border:1px solid var(--c-border);border-radius:8px">No moves scheduled — no child in a "from" room has a move date yet.</div>';
+      return;
+    }
+    var rows = moves.map(function (m) {
+      var when = m.days_away < 0 ? '<span style="color:var(--c-danger);font-weight:700">' + Math.abs(m.days_away) + ' days overdue</span>'
+        : m.days_away === 0 ? '<span style="color:var(--c-warn);font-weight:700">today</span>'
+        : m.days_away + ' days';
+      return '<tr style="border-top:1px solid var(--c-border)">' +
+        '<td style="padding:7px 8px;color:var(--c-muted)">#' + m.child_id + '</td>' +
+        '<td style="padding:7px 8px;color:var(--c-text);font-weight:600">' + esc(m.name) + '</td>' +
+        '<td style="padding:7px 8px;color:var(--c-muted)">' + esc(m.from_room || '—') + '</td>' +
+        '<td style="padding:7px 8px;color:var(--c-muted)">' + esc(m.to_room || '—') + '</td>' +
+        '<td style="padding:7px 8px;color:var(--c-text)">' + esc(m.move_date) +
+          (m.manual_override ? ' <span title="set by hand — the nightly rule recompute leaves it alone" style="font-size:.68rem;color:var(--c-orange)">✎ manual</span>' : '') + '</td>' +
+        '<td style="padding:7px 8px">' + when + '</td>' +
+        '<td style="padding:7px 8px;font-size:.72rem;color:var(--c-muted)">' +
+          (m.proposal ? '<span style="color:var(--c-warn)">awaiting your OK</span>'
+           : m.auto_apply ? 'automatic' : 'needs confirming') + '</td>' +
+      '</tr>';
+    }).join('');
+    el.innerHTML = '<div class="set-scroll" style="background:var(--c-bg);border:1px solid var(--c-border);border-radius:8px">' +
+      '<table style="width:100%;border-collapse:collapse;font-size:.8rem">' +
+      '<thead><tr style="color:var(--c-muted);font-size:.7rem;text-transform:uppercase;letter-spacing:.05em">' +
+      '<th style="text-align:left;padding:8px">ID</th><th style="text-align:left;padding:8px">Child</th>' +
+      '<th style="text-align:left;padding:8px">From</th><th style="text-align:left;padding:8px">To</th>' +
+      '<th style="text-align:left;padding:8px">Move date</th><th style="text-align:left;padding:8px">Away</th>' +
+      '<th style="text-align:left;padding:8px">Handling</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+
+  async function loadRoomMoves() {
+    try {
+      CFG = await Wren.api('/api/room-moves/config');
+      RULES = (CFG.rules || []).map(function (r) { return Object.assign({}, r); });
+      document.getElementById('rm-engine-auto').checked = !!CFG.engine_auto;
+      document.getElementById('rm-auto-apply').checked = !!CFG.auto_apply;
+      document.getElementById('rm-notice-weeks').value = CFG.notice_weeks;
+      renderRules();
+      if (CFG.seeded_defaults) {
+        document.getElementById('rm-save-note').textContent = 'Showing the default rule — press Save to store it.';
+      }
+    } catch (e) {
+      document.getElementById('rm-rules').innerHTML =
+        '<div style="color:var(--c-danger);font-size:.82rem">Could not load room-move rules: ' + esc((e && e.error) || e.message || 'error') + '</div>';
+      return;
+    }
+    try { renderUpcoming(await Wren.api('/api/room-moves/upcoming')); }
+    catch (e) { document.getElementById('rm-upcoming').innerHTML = '<div style="color:var(--c-danger);font-size:.82rem">Could not load the upcoming moves.</div>'; }
+  }
+
+  async function saveRoomMoves(quiet) {
+    var weeks = parseInt(document.getElementById('rm-notice-weeks').value, 10);
+    var body = {
+      rules: RULES,
+      auto_apply: document.getElementById('rm-auto-apply').checked,
+      engine_auto: document.getElementById('rm-engine-auto').checked,
+      notice_weeks: isNaN(weeks) ? 4 : weeks,
+    };
+    var res = await Wren.api('/api/room-moves/config', { method: 'PUT', body: body });
+    CFG = Object.assign({}, CFG, res);
+    RULES = (res.rules || []).map(function (r) { return Object.assign({}, r); });
+    renderRules();
+    var note = document.getElementById('rm-save-note');
+    note.textContent = 'Saved' + ((res.recomputed && res.recomputed.length)
+      ? ' — ' + res.recomputed.length + ' move date(s) recalculated from the new rule' : '') + '.';
+    if (!quiet) Wren.toast('Room-move rules saved ✓', 'success');
+    try { renderUpcoming(await Wren.api('/api/room-moves/upcoming')); } catch (e) {}
+  }
+
+  document.getElementById('rm-save').addEventListener('click', function () {
+    saveRoomMoves(false).catch(function (e) { Wren.toast((e && e.error) || 'Failed to save room-move rules', 'error'); });
+  });
+
+  // "Save All Settings" should mean all of them.
+  ['btn-save-top', 'btn-save-bottom'].forEach(function (id) {
+    var b = document.getElementById(id);
+    if (b) b.addEventListener('click', function () {
+      saveRoomMoves(true).catch(function (e) { Wren.toast((e && e.error) || 'Room-move rules were NOT saved', 'error'); });
+    });
+  });
+
+  document.getElementById('rm-dry-run').addEventListener('click', async function () {
+    var out = document.getElementById('rm-run-output');
+    var btn = this;
+    btn.disabled = true; btn.textContent = '⏳ Working…';
+    try {
+      // dry_run defaults true server-side — a preview never moves a child.
+      var r = await Wren.api('/api/room-moves/run', { method: 'POST', body: { dry_run: true } });
+      out.style.display = 'block';
+      out.textContent = (r.log || []).join('\n') || 'Nothing due, nothing proposed, no notices to send.';
+    } catch (e) {
+      out.style.display = 'block';
+      out.textContent = 'Preview failed: ' + ((e && e.error) || e.message || 'error');
+    } finally { btn.disabled = false; btn.textContent = "Preview tonight's run"; }
+  });
+
+  // Rule-7 pattern: wait for the shell (Wren.api) before first load.
+  if (window._wrenReady) loadRoomMoves(); else document.addEventListener('wren:ready', loadRoomMoves);
+})();
+
+// b422 (2026-10-08) — Welcome pack settings card. Its own load/save, isolated
+// from loadSettings()/saveAll() above (those only touch the generic
+// key/value `settings` table; this card's data lives in welcome_pack_settings
+// + welcome_pack_attachments, via /api/welcome-pack/settings).
+(function () {
+  var state = null;
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  // b429 — 'payment' defaults OFF (opt-in), matching src/lib/welcome-pack.js's
+  // DEFAULT_OFF: prod has only 3 ACTIVE GoCardless mandates, so left on by
+  // default this item would sit outstanding for almost every family forever.
+  var DEFAULT_OFF = ['payment'];
+  function renderToggles() {
+    var box = document.getElementById('wp-checklist-toggles');
+    var cfg = state.checklist_config || {};
+    box.innerHTML = state.item_defs.map(function (d) {
+      var on = DEFAULT_OFF.indexOf(d.key) !== -1 ? cfg[d.key] === true : cfg[d.key] !== false;
+      return '<label style="display:flex;align-items:center;gap:8px;font-size:.85rem;color:var(--c-text)">' +
+        '<input type="checkbox" data-wp-item="' + d.key + '"' + (on ? ' checked' : '') + '> ' + esc(d.label) + '</label>';
+    }).join('');
+  }
+
+  function renderAttachments() {
+    var box = document.getElementById('wp-attachments-list');
+    if (!state.attachments.length) {
+      box.innerHTML = '<div style="font-size:.8rem;color:var(--c-muted)">No attachments yet.</div>';
+      return;
+    }
+    box.innerHTML = state.attachments.map(function (a) {
+      return '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;background:var(--c-surface-2);border-radius:8px">' +
+        '<span style="font-size:.84rem;color:var(--c-text)">' + esc(a.title) + ' <span style="color:var(--c-muted)">(' + Math.round((a.size_bytes || 0) / 1024) + 'KB)</span></span>' +
+        '<button class="btn btn-ghost btn-sm wp-del-attachment" data-id="' + a.id + '" style="padding:4px 10px">Remove</button></div>';
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('.wp-del-attachment'), function (btn) {
+      btn.addEventListener('click', async function () {
+        try {
+          await Wren.api('/api/welcome-pack/settings/attachments/' + btn.dataset.id, { method: 'DELETE' });
+          await loadWelcomePackSettings();
+        } catch (e) { Wren.toast((e && e.error) || 'Failed to remove', 'error'); }
+      });
+    });
+  }
+
+  // b428 — the brief asked for a live preview here; there wasn't one. Fills
+  // the merge fields with sample values (same keys src/lib/welcome-pack.js
+  // renders for real) so the subject/body are shown exactly as a parent would
+  // see them, re-rendered on every edit.
+  var WP_SAMPLE_FIELDS = {
+    parent_name: 'Jamie Smith', child_first_name: 'Alex', child_name: 'Alex Smith',
+    start_date: '3 November 2026', nursery_name: 'Your Setting',
+    signup_link: 'https://parents.example-nursery.co.uk',
+    checklist_list: '<p>Here is what is still left to do:</p><ul><li>Red book / immunisations</li><li>All about me</li></ul>',
+  };
+  function renderTemplate(tpl, fields) {
+    return String(tpl || '').replace(/\{\{(\w+)\}\}/g, function (m, key) { return fields[key] != null ? String(fields[key]) : ''; });
+  }
+  function renderPreview() {
+    var pv = document.getElementById('wp-settings-preview');
+    if (!pv) return;
+    pv.srcdoc = renderTemplate(document.getElementById('wp-body').value, WP_SAMPLE_FIELDS);
+  }
+  document.getElementById('wp-body').addEventListener('input', renderPreview);
+
+  async function loadWelcomePackSettings() {
+    try {
+      state = await Wren.api('/api/welcome-pack/settings');
+      document.getElementById('wp-subject').value = state.subject || '';
+      document.getElementById('wp-body').value = state.body_html || '';
+      document.getElementById('wp-merge-fields').textContent = state.merge_fields.map(function (f) { return '{{' + f.key + '}}'; }).join(', ');
+      renderToggles();
+      renderAttachments();
+      renderPreview();
+    } catch (e) { Wren.toast('Failed to load welcome pack settings', 'error'); }
+  }
+
+  document.getElementById('wp-save-btn').addEventListener('click', async function () {
+    var checklist_config = {};
+    Array.prototype.forEach.call(document.querySelectorAll('[data-wp-item]'), function (el) {
+      checklist_config[el.dataset.wpItem] = el.checked;
+    });
+    try {
+      state = await Wren.api('/api/welcome-pack/settings', {
+        method: 'PUT',
+        body: { subject: document.getElementById('wp-subject').value, body_html: document.getElementById('wp-body').value, checklist_config: checklist_config },
+      });
+      Wren.toast('Welcome pack settings saved ✓', 'success');
+    } catch (e) { Wren.toast((e && e.error) || 'Failed to save', 'error'); }
+  });
+
+  document.getElementById('wp-attachment-upload-btn').addEventListener('click', async function () {
+    var input = document.getElementById('wp-attachment-file');
+    if (!input.files || !input.files[0]) { Wren.toast('Choose a file first', 'warning'); return; }
+    var fd = new FormData();
+    fd.append('file', input.files[0]);
+    fd.append('title', input.files[0].name);
+    try {
+      // multipart body — plain fetch, not Wren.api (same reason handbook.html's
+      // upload does the same: Wren.api always sends JSON).
+      var token = localStorage.getItem('wrenToken') || sessionStorage.getItem('wrenToken');
+      var resp = await fetch('/api/welcome-pack/settings/attachments', {
+        method: 'POST', headers: { 'Authorization': 'Bearer ' + token }, body: fd,
+      });
+      if (!resp.ok) { var err = await resp.json().catch(function () { return {}; }); throw new Error(err.error || 'Upload failed'); }
+      input.value = '';
+      await loadWelcomePackSettings();
+      Wren.toast('Attachment added ✓', 'success');
+    } catch (e) { Wren.toast(e.message || 'Upload failed', 'error'); }
+  });
+
+  if (window._wrenReady) loadWelcomePackSettings(); else document.addEventListener('wren:ready', loadWelcomePackSettings);
+})();
+
+// b403 (2026-10-06, ported 2026-10-17) — "Hidden menu items" card. Reads/writes the existing
+// ladn.nav_layout rows (edition='ladn-more', role='*') via /api/nav-layout —
+// that route and table were built for b242 but never got a screen. No new
+// route needed; un-hiding is DELETE /api/nav-layout/cell, same as the matrix
+// screen would use. (Role-specific rows set in the matrix are not shown here — only the '*' defaults.)
+(function () {
+  var box = document.getElementById('hidden-nav-items-list');
+  if (!box) return;
+  function labelFor(key) {
+    var items = window.WREN_EY_MORE_ITEMS || [];
+    for (var i = 0; i < items.length; i++) if (items[i].key === key) return items[i].label;
+    return key;
+  }
+  function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+
+  async function loadHiddenNavItems() {
+    try {
+      var d = await Wren.api('/api/nav-layout/matrix?edition=ladn-more');
+      var hidden = (d.rows || []).filter(function (r) { return r.role === '*' && r.hidden; });
+      if (!hidden.length) {
+        box.innerHTML = '<div style="font-size:.82rem;color:var(--c-muted)">Nothing hidden right now.</div>';
+        return;
+      }
+      box.innerHTML = hidden.map(function (r) {
+        return '<div class="toggle-row" data-section-id="' + escAttr(r.section_id) + '">' +
+          '<div class="toggle-label"><strong>' + escAttr(labelFor(r.section_id)) + '</strong></div>' +
+          '<button class="btn btn-ghost btn-unhide-nav" style="padding:6px 12px;font-size:.78rem">Un-hide</button>' +
+          '</div>';
+      }).join('');
+      Array.prototype.forEach.call(box.querySelectorAll('.btn-unhide-nav'), function (btn) {
+        btn.addEventListener('click', async function () {
+          var row = btn.closest('[data-section-id]');
+          var sectionId = row.dataset.sectionId;
+          btn.disabled = true;
+          try {
+            await Wren.api('/api/nav-layout/cell?' + new URLSearchParams({
+              edition: 'ladn-more', role: '*', section_id: sectionId,
+            }), { method: 'DELETE' });
+            Wren.toast('Un-hidden ✓', 'success');
+            loadHiddenNavItems();
+          } catch (e) {
+            btn.disabled = false;
+            Wren.toast((e && e.error) || 'Failed to un-hide', 'error');
+          }
+        });
+      });
+    } catch (e) {
+      box.innerHTML = '<div style="font-size:.82rem;color:var(--c-muted)">Couldn\'t load — ' +
+        ((e && e.error) || 'try again') + '</div>';
+    }
+  }
+
+  if (window._wrenReady) loadHiddenNavItems(); else document.addEventListener('wren:ready', loadHiddenNavItems);
+})();
+
+// ── b584 (2026-11-11) — Settings tab controller ─────────────────────────────
+// Every card above still loads/saves exactly as it did on the standalone page;
+// this only decides which tab-panel is visible and, for the four ported/embedded
+// tabs below, which one's content to fetch first (the rest fetch lazily on first
+// click, per CLAUDE.md rule 7 — nothing here runs before wren:ready).
+(function () {
+  var TABS = ["nursery","invoicing","safeguarding-pin","devices-security","notifications","ask-wren","room-moves","parents-enquiries","away-mode","food-menus","sidebar-layout","system-backup","local-models","room-boards","assistant-prompt"]; // b690: +room-boards; +local-models, which had a button and a panel but was never listed here, so clicking it opened Nursery
+  // Old /settings.html#<card-id> deep links (e.g. settings/index.html's "Open Invoice
+  // settings →" button) must keep landing on the right TAB, not just scroll to a hidden panel.
+  var ANCHOR_TO_TAB = {
+    'invoice-settings-card': 'invoicing',
+    'device-enforce-card': 'devices-security',
+    'drive-import-card': 'system-backup',
+    'away-mode-card': 'away-mode',
+    'room-moves-card': 'room-moves',
+    'needs-you-card': 'notifications',
+    'inbox-draft-settings-card': 'parents-enquiries',
+    'council-sharing-card': 'parents-enquiries',
+    'wp-settings-card': 'parents-enquiries',
+    'parents-group': 'parents-enquiries',
+    'hidden-nav-items-card': 'system-backup',
+    'settings-quick-links-card': 'system-backup',
+  };
+  var inited = {};
+
+  function activate(tabId) {
+    if (TABS.indexOf(tabId) === -1) tabId = TABS[0];
+    document.querySelectorAll('.set-tabbtn').forEach(function (b) {
+      var on = b.dataset.tab === tabId;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    document.querySelectorAll('.set-tabpanel').forEach(function (p) {
+      p.classList.toggle('active', p.dataset.tab === tabId);
+    });
+    if (!inited[tabId] && window.__settingsLazyInit[tabId]) {
+      inited[tabId] = true;
+      try { window.__settingsLazyInit[tabId](); } catch (e) { console.error('settings tab init failed:', tabId, e); }
+    }
+    try { history.replaceState(null, '', '?tab=' + tabId); } catch (e) {}
+  }
+
+  function initialTab() {
+    try {
+      var qs = new URLSearchParams(location.search);
+      if (qs.get('tab')) return qs.get('tab');
+    } catch (e) {}
+    var h = (location.hash || '').replace(/^#/, '');
+    if (!h) return TABS[0];
+    var hm = h.match(/^tab=(.+)$/);
+    if (hm) return hm[1];
+    if (ANCHOR_TO_TAB[h]) return ANCHOR_TO_TAB[h];
+    if (TABS.indexOf(h) !== -1) return h;
+    return TABS[0];
+  }
+
+  document.querySelectorAll('.set-tabbtn').forEach(function (b) {
+    b.addEventListener('click', function () { activate(b.dataset.tab); });
+  });
+
+  function boot() {
+    var h = (location.hash || '').replace(/^#/, '');
+    activate(initialTab());
+    // Keep a plain #<card-id> anchor's native scroll-to-element behaviour once its tab is visible.
+    if (h && ANCHOR_TO_TAB[h] && document.getElementById(h)) {
+      try { document.getElementById(h).scrollIntoView({ block: 'start' }); } catch (e) {}
+    }
+  }
+  if (window._wrenReady) boot(); else document.addEventListener('wren:ready', boot);
+})();
+
+// ── b584 — Food Menus tab: load the real tool in an iframe only once this tab is
+// opened. wren-shell-v2.js already special-cases same-origin iframes (window.self
+// !== window.top): it skips building its own topbar/sidebar there and just fires
+// wren:ready, so there is no double chrome to hide — same mechanism the Rota tab
+// embed already relies on.
+window.__settingsLazyInit['food-menus'] = function () {
+  var f = document.getElementById('set-embed-food-menus');
+  if (f && !f.src) f.src = '/settings/food-menus.html?embed=1';
+};
+window.__settingsLazyInit['local-models'] = function () {
+  var f = document.getElementById('set-embed-local-models');
+  if (f && !f.src) f.src = '/local-models.html?embed=1';
+};
+window.__settingsLazyInit['assistant-prompt'] = function () {
+  var f = document.getElementById('set-embed-assistant-prompt');
+  if (f && !f.src) f.src = '/assistant-prompt.html?embed=1';
+};
+window.__settingsLazyInit['room-boards'] = function () {
+  var f = document.getElementById('set-embed-room-boards');
+  if (f && !f.src) f.src = '/room-boards.html?embed=1';
+};
+window.__settingsLazyInit['sidebar-layout'] = function () {
+  var f = document.getElementById('set-embed-sidebar-layout');
+  if (f && !f.src) f.src = '/nav-settings.html?embed=1';
+};
+
+// ── b584 — Ask Wren settings, ported natively from ask-wren-settings.html (now a
+// redirect stub). Wrapped in its own IIFE, matching every other card's convention
+// on this page, so its (very generic) `esc`/`loadLayers`/`loadPrompts` etc. names
+// never reach the global scope. Logic is unchanged from the standalone page —
+// the only edit is the very last line, which used to fire on wren:ready directly
+// and now registers with the tab lazy-init map instead.
+(function () {
+
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+document.querySelectorAll('.aw-tab').forEach(t => t.addEventListener('click', () => {
+  document.querySelectorAll('.aw-tab').forEach(x => x.classList.remove('active'));
+  document.querySelectorAll('.aw-panel').forEach(x => x.classList.remove('active'));
+  t.classList.add('active');
+  document.getElementById('panel-' + t.dataset.tab).classList.add('active');
+}));
+
+async function loadLayers() {
+  const el = document.getElementById('layers-list');
+  try {
+    const data = await Wren.api('/api/ask-wren-admin/layers');
+    el.innerHTML = data.layers.map(l => {
+      const owner = l.key === 'toby_history';
+      const points = l.ingest && l.ingest.points != null ? `${l.ingest.points} points` : 'no ingest status';
+      return `
+      <div class="aw-card">
+        <div class="aw-row">
+          <div>
+            <div class="aw-label">${esc(l.label)} ${owner ? '<span class="aw-badge aw-badge-owner">the owner only</span>' : ''}</div>
+            <div class="aw-desc">${esc(l.description || '')}</div>
+            <div class="aw-meta">
+              <span>${l.capability ? `Capability: <code>${esc(l.capability)}</code>` : '<span class="aw-badge aw-badge-code">code-gated, not the matrix</span>'}</span>
+              <span>Collection: <code>${esc(l.collection || '—')}</code></span>
+              <span>${esc(points)}</span>
+            </div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" data-key="${esc(l.key)}" ${l.enabled ? 'checked' : ''}>
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>`;
+    }).join('') || '<div style="color:var(--c-muted)">No layers found — has the b549 migration been applied?</div>';
+    el.querySelectorAll('input[type=checkbox][data-key]').forEach(cb => cb.addEventListener('change', async () => {
+      cb.disabled = true;
+      try {
+        await Wren.api(`/api/ask-wren-admin/layers/${cb.dataset.key}`, { method: 'POST', body: { enabled: cb.checked } });
+        Wren.toast(`${cb.dataset.key} ${cb.checked ? 'enabled' : 'disabled'}`, 'success');
+      } catch (e) {
+        cb.checked = !cb.checked;
+        Wren.toast('Could not save: ' + (e.error || e.message || 'error'), 'error');
+      }
+      cb.disabled = false;
+    }));
+  } catch (e) {
+    el.innerHTML = `<div style="color:var(--c-danger)">Could not load layers: ${esc(e.error || e.message || 'error')}</div>`;
+  }
+}
+
+let SETTINGS = null, DEFAULTS = null;
+function renderStarterList(key) {
+  const el = document.getElementById('starters-' + key);
+  const list = (SETTINGS.starters && SETTINGS.starters[key]) || DEFAULTS.starters[key] || [];
+  el.innerHTML = list.map((q, i) => `
+    <div class="aw-starter-row">
+      <input value="${esc(q)}" data-idx="${i}">
+      <button class="btn-sm" data-remove="${i}">✕</button>
+    </div>`).join('');
+  el.querySelectorAll('[data-remove]').forEach(b => b.addEventListener('click', () => {
+    list.splice(Number(b.dataset.remove), 1);
+    SETTINGS.starters[key] = list;
+    renderStarterList(key);
+  }));
+}
+
+async function loadPrompts() {
+  try {
+    const data = await Wren.api('/api/ask-wren-admin/settings');
+    SETTINGS = data.settings; DEFAULTS = data.defaults;
+    document.getElementById('addendum-staff').value = (SETTINGS.prompt_addendum && SETTINGS.prompt_addendum.staff) || '';
+    document.getElementById('addendum-parents').value = (SETTINGS.prompt_addendum && SETTINGS.prompt_addendum.parents) || '';
+    ['staff_default', 'staff_apprentice', 'hr_default', 'parents'].forEach(renderStarterList);
+  } catch (e) {
+    Wren.toast('Could not load Ask Wren settings: ' + (e.error || e.message || 'error'), 'error');
+  }
+}
+
+document.getElementById('save-addendum-staff').addEventListener('click', async () => {
+  SETTINGS.prompt_addendum = SETTINGS.prompt_addendum || {};
+  SETTINGS.prompt_addendum.staff = document.getElementById('addendum-staff').value;
+  try { await Wren.api('/api/ask-wren-admin/settings', { method: 'POST', body: { key: 'prompt_addendum', value: SETTINGS.prompt_addendum } }); Wren.toast('Saved', 'success'); }
+  catch (e) { Wren.toast('Could not save: ' + (e.error || e.message || 'error'), 'error'); }
+});
+document.getElementById('save-addendum-parents').addEventListener('click', async () => {
+  SETTINGS.prompt_addendum = SETTINGS.prompt_addendum || {};
+  SETTINGS.prompt_addendum.parents = document.getElementById('addendum-parents').value;
+  try { await Wren.api('/api/ask-wren-admin/settings', { method: 'POST', body: { key: 'prompt_addendum', value: SETTINGS.prompt_addendum } }); Wren.toast('Saved', 'success'); }
+  catch (e) { Wren.toast('Could not save: ' + (e.error || e.message || 'error'), 'error'); }
+});
+document.querySelectorAll('[data-add]').forEach(b => b.addEventListener('click', () => {
+  const key = b.dataset.add;
+  SETTINGS.starters = SETTINGS.starters || {};
+  SETTINGS.starters[key] = SETTINGS.starters[key] || (DEFAULTS.starters[key] || []).slice();
+  SETTINGS.starters[key].push('');
+  renderStarterList(key);
+}));
+document.querySelectorAll('[data-save]').forEach(b => b.addEventListener('click', async () => {
+  const key = b.dataset.save;
+  const inputs = document.querySelectorAll(`#starters-${key} input`);
+  const list = Array.from(inputs).map(i => i.value.trim()).filter(Boolean);
+  SETTINGS.starters = SETTINGS.starters || {};
+  SETTINGS.starters[key] = list;
+  try { await Wren.api('/api/ask-wren-admin/settings', { method: 'POST', body: { key: 'starters', value: SETTINGS.starters } }); Wren.toast('Saved', 'success'); renderStarterList(key); }
+  catch (e) { Wren.toast('Could not save: ' + (e.error || e.message || 'error'), 'error'); }
+}));
+
+document.getElementById('run-test').addEventListener('click', async () => {
+  const out = document.getElementById('test-result');
+  out.innerHTML = '<div style="color:var(--c-muted)">Running…</div>';
+  try {
+    const data = await Wren.api('/api/ask-wren-admin/test', { method: 'POST', body: {
+      portal: document.getElementById('test-portal').value,
+      role: document.getElementById('test-role').value,
+      as_toby: document.getElementById('test-as-toby').checked,
+      question: document.getElementById('test-question').value,
+    } });
+    out.innerHTML = `
+      <div class="aw-card">
+        <div class="aw-label">Layers held: ${data.layers_held.length ? data.layers_held.map(k => `<code>${esc(k)}</code>`).join(' ') : '<span style="color:var(--c-muted)">none</span>'}</div>
+        <div class="aw-desc" style="margin-top:6px">${esc(data.note)}</div>
+      </div>
+      ${data.preview.map(p => `
+        <div class="aw-card">
+          <div class="aw-label">${esc(p.label)}</div>
+          <div class="aw-pre">${p.sample && p.sample.length ? p.sample.map(s => `[${esc(s.source || '')}]\n${esc(s.text || '')}`).join('\n\n---\n\n') : (p.sample && p.sample.error ? 'error: ' + esc(p.sample.error) : 'nothing retrieved for this question')}</div>
+        </div>`).join('')}
+    `;
+  } catch (e) {
+    out.innerHTML = `<div style="color:var(--c-danger)">${esc(e.error || e.message || 'error')}</div>`;
+  }
+});
+
+window.__settingsLazyInit['ask-wren'] = function () { loadLayers(); loadPrompts(); };
+
+})();
+
+// ── b584 — Notification settings, ported natively from notification-settings.html
+// (now a redirect stub). Unchanged except the same boot-trigger swap as above.
+
+(function () {
+  'use strict';
+  function boot() {
+    if (!window.WrenNotificationMatrix) return setTimeout(boot, 120);
+    WrenNotificationMatrix.mountDeviceCard(document.getElementById('ns-device'));
+    WrenNotificationMatrix.mount(document.getElementById('ns-matrix'));
+  }
+  // 26 Dec 2026 — the Needs you switches: saved as they are tapped, put back if the save fails.
+  function needsYou() {
+    var card = document.getElementById('needs-you-card'), list = document.getElementById('ny-list'), push = document.getElementById('ny-push'), note = document.getElementById('ny-set-note');
+    var now = null;
+    function show(s) { now = s; list.checked = s.list; push.checked = s.push; push.disabled = !s.list; }
+    function save(k, on) {
+      var b = {}; b[k] = on; note.textContent = 'Saving…';
+      Wren.api('/api/needs-you/settings', { method: 'PUT', body: b }).then(function (r) {
+        show(r.switches);
+        note.textContent = k === 'push' ? (r.switches.push ? 'Saved. Your phone will be told.' : 'Saved. No messages during the day.') : (r.switches.list ? 'Saved. It is in the menu under Home the next time a page opens.' : 'Saved. The list is off and out of the menu.');
+      }, function (e) { show(now); note.textContent = (e && e.message) || 'That did not save. Try again.'; });
+    }
+    Wren.api('/api/needs-you/settings').then(function (r) {
+      if (!r || !r.can_settings || !r.ready) return;
+      show(r.switches); card.hidden = false;
+      list.addEventListener('change', function () { save('list', list.checked); });
+      push.addEventListener('change', function () { save('push', push.checked); });
+    }, function () { /* the card stays hidden */ });
+  }
+  // wren:ready fires at the end of buildShell(); on a chrome-only page it may
+  // already have fired by the time this inline script runs, so cover both.
+  window.__settingsLazyInit['notifications'] = function () { boot(); needsYou(); };
+})();
+
+</script>
+<script src="/js/wren-chat.js?v=2026070901"></script>
+<script>
+/* b785: inline handlers moved onto listeners (the portals refuse on*= attributes). One registry per document, so a
+   section that is loaded twice does not register its listeners twice. */
+(function () {
+  function __v(x) { if (x === 'true') return true; if (x === 'false') return false; if (x === 'null') return null; return /^-?\d+(\.\d+)?$/.test(x) ? Number(x) : x; }
+  var R = window.__b785 = window.__b785 || { H: {}, on: {} };
+  R.H["9dcc4"] = {
+    1: function (event) { fillParentsIcalFromId(); },
+    2: function (event) { saveRoom(__v(this.dataset.hv0)); }
+  };
+  function fire(t, e, el) {
+    var v = String(el.getAttribute('data-h-' + t)), i = v.lastIndexOf('.'), tbl = R.H[v.slice(0, i)], f = tbl && tbl[v.slice(i + 1)];
+    if (!f) return;
+    var r; try { r = f.call(el, e); } catch (err) { if (window.console) console.error('handler', err); }
+    if (r === false) e.preventDefault();
+  }
+  ["click"].forEach(function (t) {
+    if (R.on[t]) return; R.on[t] = 1;
+    var nb = ["focus","blur","error","mouseover","mouseout"].indexOf(t) >= 0;
+    document.addEventListener(t, function (e) {
+      var el = e.target; if (!el || !el.closest) return;
+      if (nb) { if (el.hasAttribute && el.hasAttribute('data-h-' + t)) fire(t, e, el); return; }
+      var stopped = false, orig = e.stopPropagation;
+      e.stopPropagation = function () { stopped = true; return orig.apply(e, arguments); };
+      while (el && el.nodeType === 1 && !stopped) { if (el.hasAttribute('data-h-' + t)) fire(t, e, el); el = el.parentElement; }
+      e.stopPropagation = orig;
+    }, nb);
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <!-- b685 (2026-12-01) — this page now lives in Planning → Activities and resources → Music (/roost/planning.html#tab=activities/music).
+     Opened on its own (an old link or bookmark) it goes there, keeping its query and #hash;
+     the tab loads it with ?embed=1 and it runs unchanged. Last standalone version: this file's .bak-b685-20261201 copy. -->
+<script data-b685-guard>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1'){var s=location.search.replace(/^\?/,'');location.replace("/roost/planning.html"+(s?'?'+s:'')+"#tab=activities/music"+(location.hash.length>1?'&h='+encodeURIComponent(location.hash.slice(1)):''));}}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="wren-edition"  content="admin">
+  <meta name="wren-app-page" content="music">
+  <title>Music · Roost</title>
+  <link rel="stylesheet" href="/css/wren.css">
+  <!-- b351 — the appearance engine, synchronous so a saved palette is on the page before first paint -->
+  <script src="/js/wren-theme.js?v=b351"></script>
+  <link rel="stylesheet" href="/css/wren-shell-v2.css">
+  <style>
+    /* b575 (2026-11-10) — Music on Nest, the Roost side: upload into playlists, rename,
+       reorder, hide. Playback (with offline saving) lives on Nest → Music & Songs.
+       Colour: var(--c-*) tokens only, per the house rule (scripts/b351-colour-audit.js). */
+    .mu-wrap { max-width: 900px; margin: 0 auto; padding: 16px 16px calc(env(safe-area-inset-bottom, 16px) + 32px); }
+    .mu-head h1 { font-size: 1.35rem; margin: 0 0 4px; color: var(--c-text); }
+    .mu-head p  { margin: 0 0 16px; color: var(--c-muted); font-size: .86rem; line-height: 1.5; max-width: 70ch; }
+
+    .card { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 14px;
+            padding: 15px; margin-bottom: 15px; }
+
+    .mu-upload-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+    .mu-field { display: flex; flex-direction: column; gap: 4px; font-size: .8rem; color: var(--c-muted); }
+    .mu-field input[type="text"] { background: var(--c-surface-2); border: 1px solid var(--c-border-strong);
+      color: var(--c-text); border-radius: 8px; padding: 8px 10px; font: inherit; min-width: 180px; }
+    .mu-upload-btn { background: var(--c-blue); color: var(--c-on-blue); border-radius: 10px; padding: 10px 16px;
+      font-weight: 700; font-size: .85rem; cursor: pointer; }
+    .mu-upload-progress { margin-top: 12px; color: var(--c-muted); font-size: .82rem; }
+
+    .mu-tabs { display: flex; gap: 6px; overflow-x: auto; margin: 0 0 14px; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+    .mu-tab { flex: 0 0 auto; background: var(--c-surface); color: var(--c-muted); border: 1px solid var(--c-border);
+      border-radius: 999px; padding: 8px 14px; font: inherit; font-size: .84rem; font-weight: 700; cursor: pointer; white-space: nowrap; }
+    .mu-tab-active { background: var(--c-blue); color: var(--c-on-blue); border-color: transparent; }
+
+    .mu-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+    .mu-table th { text-align: left; color: var(--c-muted); font-weight: 700; font-size: .72rem; text-transform: uppercase;
+      letter-spacing: .04em; padding: 6px 8px; border-bottom: 1px solid var(--c-border); }
+    .mu-table td { padding: 7px 8px; border-bottom: 1px solid var(--c-border); vertical-align: middle; }
+    .mu-inline-input { width: 100%; background: transparent; border: 1px solid transparent; color: var(--c-text);
+      border-radius: 6px; padding: 5px 6px; font: inherit; }
+    .mu-inline-input:hover, .mu-inline-input:focus { background: var(--c-surface-2); border-color: var(--c-border-strong); }
+    .mu-mini { background: var(--c-surface-2); border: 1px solid var(--c-border); color: var(--c-text);
+      border-radius: 8px; width: 30px; height: 30px; cursor: pointer; font-size: .85rem; }
+    .mu-mini:disabled { opacity: .35; cursor: default; }
+    .mu-mini.mu-danger { color: var(--c-danger); }
+    .mu-reorder { white-space: nowrap; }
+    .mu-dur, .mu-size { color: var(--c-muted); white-space: nowrap; }
+    .mu-switch { display: inline-flex; align-items: center; }
+    .mu-switch input { width: 18px; height: 18px; accent-color: var(--c-blue); }
+    .mu-empty { color: var(--c-muted); font-size: .88rem; text-align: center; padding: 24px 0; }
+  /* bughunt3-1124: phone width — scroll this sideways inside the page instead of widening the whole page */
+@media(max-width:480px){ .mu-table{display:block;overflow-x:auto} }
+</style>
+</head>
+<body>
+<div class="mu-wrap">
+
+  <div class="mu-head">
+    <h1>🎵 Music</h1>
+    <p>Upload songs into playlists for the room tablets. Staff open, play and save them offline on
+       Nest → Music &amp; Songs. MP3 or M4A, up to 25MB each.</p>
+  </div>
+
+  <div class="card">
+    <div class="mu-upload-row">
+      <label class="mu-field">
+        <span>Playlist</span>
+        <input type="text" id="mu-playlist-input" list="mu-playlist-options" placeholder="e.g. Christmas" value="Christmas">
+        <datalist id="mu-playlist-options"></datalist>
+      </label>
+      <label class="mu-upload-btn">
+        + Add songs
+        <input type="file" id="mu-file-input" accept=".mp3,.m4a,.mp4,.wav,.ogg,audio/*" multiple hidden>
+      </label>
+    </div>
+    <div id="mu-upload-progress" class="mu-upload-progress" hidden></div>
+  </div>
+
+  <div class="mu-tabs" id="mu-tabs" role="tablist" aria-label="Playlists"></div>
+
+  <div class="card">
+    <table class="mu-table" id="mu-table">
+      <thead><tr><th></th><th>Title</th><th>Artist</th><th>Duration</th><th>Size</th><th>Visible</th><th></th></tr></thead>
+      <tbody id="mu-tbody"></tbody>
+    </table>
+    <p id="mu-empty" class="mu-empty" hidden>No songs in this playlist yet — add some above.</p>
+  </div>
+
+</div>
+<script src="/js/wren-shell-v2.js"></script>
+<script>
+(function () {
+  'use strict';
+  var S = { playlists: [], current: '', tracks: [] };
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c];
+    });
+  }
+  function fmtBytes(b) { if (!b) return ''; var mb = b / 1024 / 1024; return mb < 0.1 ? Math.round(b / 1024) + ' KB' : (Math.round(mb * 10) / 10) + ' MB'; }
+  function fmtDur(s) { if (!s) return ''; s = Math.round(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+
+  function loadPlaylists() {
+    return Wren.api('/api/music/playlists?all=1').then(function (list) {
+      S.playlists = list || [];
+      renderTabs();
+    }).catch(function (e) { Wren.toast((e && e.error) || 'Could not load playlists', 'error'); });
+  }
+
+  function renderTabs() {
+    var wrap = $('mu-tabs');
+    wrap.innerHTML = '';
+    var names = S.playlists.map(function (p) { return p.playlist; });
+    if ((!S.current || names.indexOf(S.current) === -1) && names.length) S.current = names[0];
+    names.forEach(function (name) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.setAttribute('role', 'tab');
+      b.className = 'mu-tab' + (name === S.current ? ' mu-tab-active' : '');
+      b.setAttribute('aria-selected', String(name === S.current));
+      b.textContent = name;
+      b.addEventListener('click', function () { S.current = name; renderTabs(); loadTracks(); });
+      wrap.appendChild(b);
+    });
+    var dl = $('mu-playlist-options');
+    dl.innerHTML = names.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('');
+  }
+
+  function loadTracks() {
+    if (!S.current) { S.tracks = []; renderTable(); return; }
+    Wren.api('/api/music/tracks?playlist=' + encodeURIComponent(S.current) + '&all=1').then(function (tracks) {
+      S.tracks = tracks || [];
+      renderTable();
+    }).catch(function (e) { Wren.toast((e && e.error) || 'Could not load songs', 'error'); });
+  }
+
+  function renderTable() {
+    var tb = $('mu-tbody');
+    tb.innerHTML = '';
+    $('mu-empty').hidden = !!S.tracks.length;
+    S.tracks.forEach(function (t, idx) {
+      var tr = document.createElement('tr');
+      tr.innerHTML =
+        '<td class="mu-reorder"><button type="button" class="mu-mini" data-up>↑</button> <button type="button" class="mu-mini" data-down>↓</button></td>' +
+        '<td><input type="text" class="mu-inline-input" data-field="title"></td>' +
+        '<td><input type="text" class="mu-inline-input" data-field="artist" placeholder="—"></td>' +
+        '<td class="mu-dur"></td>' +
+        '<td class="mu-size"></td>' +
+        '<td><label class="mu-switch"><input type="checkbox" data-active aria-label="Visible on Nest"></label></td>' +
+        '<td><button type="button" class="mu-mini" data-move title="Move to another playlist">↗</button> ' +
+        '<button type="button" class="mu-mini mu-danger" data-del title="Delete">🗑</button></td>';
+      tr.querySelector('[data-field="title"]').value = t.title;
+      tr.querySelector('[data-field="artist"]').value = t.artist || '';
+      tr.querySelector('.mu-dur').textContent = fmtDur(t.duration_s);
+      tr.querySelector('.mu-size').textContent = fmtBytes(t.bytes);
+      tr.querySelector('[data-active]').checked = !!t.active;
+      tr.querySelector('[data-up]').disabled = idx === 0;
+      tr.querySelector('[data-down]').disabled = idx === S.tracks.length - 1;
+
+      tr.querySelector('[data-field="title"]').addEventListener('change', function () { patchTrack(t.id, { title: this.value }); });
+      tr.querySelector('[data-field="artist"]').addEventListener('change', function () { patchTrack(t.id, { artist: this.value }); });
+      tr.querySelector('[data-active]').addEventListener('change', function () { patchTrack(t.id, { active: this.checked }); });
+      tr.querySelector('[data-up]').addEventListener('click', function () { moveTrack(idx, -1); });
+      tr.querySelector('[data-down]').addEventListener('click', function () { moveTrack(idx, 1); });
+      tr.querySelector('[data-move]').addEventListener('click', function () { promptMoveToPlaylist(t); });
+      tr.querySelector('[data-del]').addEventListener('click', function () { confirmDelete(t); });
+      tb.appendChild(tr);
+    });
+  }
+
+  function patchTrack(id, body) {
+    Wren.api('/api/music/' + id, { method: 'PATCH', body: body })
+      .then(function () { Wren.toast('Saved', 'success'); })
+      .catch(function (e) { Wren.toast((e && e.error) || 'Could not save', 'error'); loadTracks(); });
+  }
+
+  function moveTrack(idx, dir) {
+    var j = idx + dir;
+    if (j < 0 || j >= S.tracks.length) return;
+    var arr = S.tracks.slice();
+    var tmp = arr[idx]; arr[idx] = arr[j]; arr[j] = tmp;
+    S.tracks = arr;
+    renderTable();
+    Wren.api('/api/music/reorder', { method: 'POST', body: { playlist: S.current, order: arr.map(function (t) { return t.id; }) } })
+      .catch(function (e) { Wren.toast((e && e.error) || 'Could not reorder', 'error'); loadTracks(); });
+  }
+
+  // b575b (2026-11-12) — move a track to another (or a new) playlist. The API
+  // already supports this (PATCH /api/music/:id { playlist }); there was just
+  // no control for it on Roost.
+  function promptMoveToPlaylist(t) {
+    var wrap = document.createElement('div');
+    wrap.innerHTML = '<p>Move “' + esc(t.title) + '” to which playlist?</p>' +
+      '<label class="mu-field" style="width:100%"><input type="text" id="mu-move-input" list="mu-playlist-options" class="mu-inline-input" style="width:100%" value="' + esc(t.playlist) + '"></label>';
+    Wren.modal('Move song', wrap, [
+      { label: 'Cancel', class: 'btn-ghost' },
+      { label: 'Move', class: 'btn-primary', action: function () {
+          var dest = (document.getElementById('mu-move-input').value || '').trim();
+          if (!dest || dest === t.playlist) return;
+          Wren.api('/api/music/' + t.id, { method: 'PATCH', body: { playlist: dest } })
+            .then(function () { Wren.toast('Moved to "' + dest + '"', 'success'); loadPlaylists().then(loadTracks); })
+            .catch(function (e) { Wren.toast((e && e.error) || 'Could not move', 'error'); });
+        } },
+    ]);
+  }
+
+  function confirmDelete(t) {
+    var wrap = document.createElement('div');
+    wrap.innerHTML = '<p>Delete “' + esc(t.title) + '”? This removes the file — it will stop playing on Nest.</p>';
+    Wren.modal('Delete song', wrap, [
+      { label: 'Cancel', class: 'btn-ghost' },
+      { label: 'Delete', class: 'btn-danger', action: function () {
+          Wren.api('/api/music/' + t.id, { method: 'DELETE' })
+            .then(function () { Wren.toast('Deleted', 'success'); loadTracks(); loadPlaylists(); })
+            .catch(function (e) { Wren.toast((e && e.error) || 'Could not delete', 'error'); });
+        } },
+    ]);
+  }
+
+  // ── Upload — duration is read IN THE BROWSER (HTMLMediaElement.duration):
+  // there is no ffmpeg/ffprobe on this host to do it server-side. ────────────
+  function filenameToTitle(name) { return name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function readDuration(file) {
+    return new Promise(function (resolve) {
+      var url = URL.createObjectURL(file);
+      var a = document.createElement('audio');
+      a.preload = 'metadata';
+      var done = function (d) { try { URL.revokeObjectURL(url); } catch (e) {} resolve(d); };
+      a.onloadedmetadata = function () { done(isFinite(a.duration) ? Math.round(a.duration) : null); };
+      a.onerror = function () { done(null); };
+      a.src = url;
+    });
+  }
+
+  var MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // mirrors src/routes/music.js MAX_BYTES
+
+  function uploadFiles(files) {
+    var playlist = ($('mu-playlist-input').value || 'Christmas').trim() || 'Christmas';
+    var box = $('mu-upload-progress');
+    box.hidden = false;
+    var list = Array.prototype.slice.call(files);
+    var total = list.length, done = 0, failed = 0;
+    function next() {
+      if (!list.length) {
+        box.textContent = 'Added ' + done + ' song' + (done === 1 ? '' : 's') + (failed ? (' · ' + failed + ' failed') : '') + '.';
+        setTimeout(function () { box.hidden = true; }, 5000);
+        loadPlaylists().then(loadTracks);
+        return;
+      }
+      var file = list.shift();
+      // Checked here too (not just server-side) so a big file never starts a slow
+      // upload just to be refused at the end.
+      if (file.size > MAX_UPLOAD_BYTES) {
+        failed++;
+        Wren.toast(file.name + ' is over 25MB — not uploaded', 'error');
+        next();
+        return;
+      }
+      box.textContent = 'Uploading ' + file.name + '… (' + (done + failed + 1) + ' of ' + total + ')';
+      readDuration(file).then(function (duration_s) {
+        var fd = new FormData();
+        fd.append('file', file, file.name);
+        fd.append('playlist', playlist);
+        fd.append('title', filenameToTitle(file.name));
+        if (duration_s) fd.append('duration_s', String(duration_s));
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/music/upload');
+        var tok = Wren.getToken();
+        if (tok) {
+          var headers = window.__wrenShellHeaders ? window.__wrenShellHeaders(tok) : { Authorization: 'Bearer ' + tok };
+          Object.keys(headers).forEach(function (k) { xhr.setRequestHeader(k, headers[k]); });
+        }
+        xhr.onload = function () {
+          if (xhr.status >= 200 && xhr.status < 300) { done++; next(); return; }
+          failed++;
+          // The nginx body-size limit (and some other proxy failures) return an
+          // HTML error page, not JSON — JSON.parse throwing used to mean NO
+          // toast at all, so an oversized upload just silently "did nothing".
+          var msg = null;
+          try { msg = JSON.parse(xhr.responseText).error; } catch (e) { msg = null; }
+          if (!msg) msg = xhr.status === 413 ? (file.name + ': file too large (413)') : (file.name + ' failed (' + xhr.status + ')');
+          Wren.toast(msg, 'error');
+          next();
+        };
+        xhr.onerror = function () { failed++; Wren.toast(file.name + ': upload failed — check the connection', 'error'); next(); };
+        xhr.send(fd);
+      });
+    }
+    next();
+  }
+
+  document.addEventListener('wren:ready', function () {
+    $('mu-file-input').addEventListener('change', function () {
+      if (this.files && this.files.length) uploadFiles(this.files);
+      this.value = '';
+    });
+    loadPlaylists().then(loadTracks);
+  });
+}());
+</script>
+</body>
+</html>

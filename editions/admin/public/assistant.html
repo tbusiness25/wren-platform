@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Wren Assistant</title>
+<!-- b618 (2026-11-25) — the Wren Assistant. One chat on the nursery's own AI. This page is also the
+     phone/tablet app: it has its own manifest and scope (/assistant) so it installs separately from Roost.
+     Deliberately no Roost shell — it is an app screen. Manager-only: the API refuses anyone else. -->
+<meta name="wren-edition" content="admin">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Assistant">
+<link rel="manifest" href="/assistant.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script>
+<link rel="stylesheet" href="/css/wren-assistant-chat.css?v=b657">
+<style>
+  html,body{height:100%;margin:0;background:var(--c-bg);color:var(--c-text)}
+  body{display:flex;flex-direction:column}
+  .wap-bar{display:flex;gap:4px;justify-content:flex-end;align-items:center;padding:4px 10px;border-bottom:1px solid var(--c-border);background:var(--c-surface-solid);font-size:.8rem}
+  .wap-bar a{color:var(--c-muted);padding:10px 8px;min-height:44px;display:inline-flex;align-items:center}
+  #wa-app{flex:1;min-height:0;width:100%;max-width:920px;margin:0 auto}
+  /* b677 — the work pane: the Wren page the assistant is working on, beside the chat */
+  .wap-split{flex:1;min-height:0;display:flex;flex-direction:column}
+  .wap-split.has-pane{flex-direction:column-reverse}
+  .wap-split.has-pane #wa-app{flex:1 1 50%;max-width:none}
+  #wa-pane{flex:1 1 50%;min-height:0;display:flex;flex-direction:column;border-bottom:1px solid var(--c-border);background:var(--c-surface-solid)}
+  #wa-pane[hidden]{display:none}   /* display:flex above beat the hidden attribute: the empty pane took half the page and Close did nothing */
+  .wap-pane-bar{display:flex;gap:8px;align-items:center;padding:4px 10px;border-bottom:1px solid var(--c-border);font-size:.8rem;color:var(--c-muted)}
+  .wap-pane-bar strong{color:var(--c-text);font-weight:600;white-space:nowrap}
+  .wap-pane-bar span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .wap-pane-bar a,.wap-pane-bar button{font:inherit;color:var(--c-text);background:transparent;border:1px solid var(--c-border-strong);border-radius:10px;min-height:44px;padding:0 12px;display:inline-flex;align-items:center;cursor:pointer;text-decoration:none;white-space:nowrap}
+  #wa-frame{flex:1;min-height:0;width:100%;border:0;background:var(--c-bg)}
+  @media (min-width:1000px){
+    .wap-split.has-pane{flex-direction:row}
+    .wap-split.has-pane #wa-app{flex:0 0 400px;margin:0}
+    #wa-pane{flex:1 1 auto;border-bottom:0;border-right:1px solid var(--c-border);order:-1}
+  }
+  @media (display-mode:standalone){.wap-bar .wap-roost{display:none}}
+</style>
+</head>
+<body>
+<nav class="wap-bar" aria-label="Assistant links">
+  <a class="wap-roost" href="/">← Roost</a>
+  <a href="/roost/system.html?wm=assistant">Set up · browser extension · log</a>
+</nav>
+<div class="wap-split" id="wap-split">
+  <div id="wa-app"></div>
+  <section id="wa-pane" hidden aria-label="The page the assistant is working on">
+    <div class="wap-pane-bar"><strong>Working on</strong><span id="wa-pane-where"></span><a id="wa-pane-open" href="/" target="_blank" rel="noopener">Open in a tab</a><button type="button" id="wa-pane-close" aria-label="Close the work pane">Close</button></div>
+    <iframe id="wa-frame" title="The Wren page the assistant is working on"></iframe>
+  </section>
+</div>
+<script src="/js/wren-agent-policy.js?v=b677"></script>
+<script src="/js/wren-agent.js?v=b677"></script>
+<script src="/js/wren-assistant-chat.js?v=b677"></script>
+<script>
+(function () {
+  'use strict';
+  var started = false;
+  function token() { try { return sessionStorage.getItem('wrenToken'); } catch (e) { return null; } }
+  function toLogin() { location.replace('/login.html?next=' + encodeURIComponent('/assistant.html')); }
+  // b677 — "do it for me" without the extension: the assistant works on a Wren page in the frame beside the chat.
+  // Same origin, so the frame carries this tab's own Roost sign-in; nothing is typed to sign in. Only this Wren's
+  // own pages can be opened here (the Chrome side panel is for the other portals and the Paycheck portal).
+  function paneHost() {
+    var split = document.getElementById('wap-split'), pane = document.getElementById('wa-pane'), frame = document.getElementById('wa-frame');
+    var where = document.getElementById('wa-pane-where'), openA = document.getElementById('wa-pane-open');
+    var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+    function show() { pane.hidden = false; split.classList.add('has-pane'); }
+    function label() { try { var l = frame.contentWindow.location; where.textContent = l.pathname + l.search; openA.href = l.href; } catch (e) { where.textContent = ''; } }
+    document.getElementById('wa-pane-close').addEventListener('click', function () { pane.hidden = true; split.classList.remove('has-pane'); });
+    frame.addEventListener('load', label);
+    function loaded() { try { return frame.contentWindow.location.href !== 'about:blank' && frame.contentDocument && frame.contentDocument.readyState === 'complete'; } catch (e) { return false; } }
+    function load(url) {
+      show();
+      return new Promise(function (resolve) {
+        var done = false; function fin() { if (done) return; done = true; frame.removeEventListener('load', fin); resolve(); }
+        frame.addEventListener('load', fin); setTimeout(fin, 15000); frame.src = url;
+      }).then(function () { return sleep(900); });
+    }
+    function tools() {
+      var w = frame.contentWindow, d = frame.contentDocument;
+      if (!d || !d.body) return Promise.reject(new Error('The page is still loading.'));
+      if (w.WrenPageTools && w.WrenPageTools.wrenAgent) return Promise.resolve(w.WrenPageTools.wrenAgent);
+      return new Promise(function (resolve, reject) {
+        var s = d.createElement('script'); s.src = '/js/wren-page-tools.js?v=b677';
+        s.onload = function () { resolve(w.WrenPageTools.wrenAgent); }; s.onerror = function () { reject(new Error('I could not read that page.')); };
+        (d.head || d.documentElement).appendChild(s);
+      });
+    }
+    function call() { var args = arguments; return tools().then(function (fn) { return fn.apply(null, args); }); }
+    return {
+      own: location.hostname,
+      canOpen: function (url) { try { return new URL(url, location.href).origin === location.origin; } catch (e) { return false; } },
+      begin: function () { show(); return loaded() ? Promise.resolve() : load('/'); },
+      observe: function () { return call('observe', 9000, 140).then(function (p) { label(); return p; }); },
+      describe: function (ref) { return call('describe', Number(ref)); },
+      act: function (kind, ref, payload) { return call('act', kind, Number(ref) || 0, payload == null ? null : payload); },
+      highlight: function (ref) { return call('highlight', Number(ref)); },
+      table: function (i) { return call('table', Number(i) || 0); },
+      navigate: function (url) { return load(url).then(function () { label(); return { url: frame.contentWindow.location.href }; }); },
+      settle: function () { return sleep(700).then(function wait(n) { n = n || 0; return loaded() || n > 20 ? sleep(500) : sleep(400).then(function () { return wait(n + 1); }); }); }
+      // no screenshot here: a page cannot photograph a frame. The side panel can.
+    };
+  }
+  function start() {
+    if (started) return; started = true;
+    if (!token()) return toLogin();
+    window.__wrenChat = new WrenAssistantChat(document.getElementById('wa-app'), {
+      base: '',
+      getToken: function () { return Promise.resolve(token()); },
+      onSignedOut: toLogin,
+      host: null,  // no browser tab here: everything except the b618 page tools
+      agentHost: window.WrenAgent ? paneHost() : null, agentSurface: 'roost'   // b677
+    });
+  }
+  // The Roost shell fires wren:ready; this page has no shell, so it also starts when the document is ready.
+  document.addEventListener('wren:ready', start);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+</script>
+</body>
+</html>

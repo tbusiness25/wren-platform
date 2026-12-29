@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- 28 Dec 2026: "Trips", a tab of Forms, To do (/welcome/app/forms#tab=todo/trips). Opened on its own (a notice, a bookmark) it goes there;
+     the tab frames it. The tab is only there while settings.trip_consent_to_families is on. -->
+<script data-b687-guard>(function(){try{if(window.self!==window.top||new URLSearchParams(location.search).get('embed')==='1')return;var M={"/welcome/trips":["/welcome/app/forms","todo/trips"]};var g=M[location.pathname.replace(/\.html$/,'').replace(/\/+$/,'')];if(!g)return;var s=location.search.replace(/^\?/,'');location.replace(g[0]+(s?'?'+s:'')+'#tab='+g[1]);}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Trips — Your Nursery</title>
+<meta name="lap-title" content="Trips">
+<link rel="stylesheet" href="/css/wren-fonts.css">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --green:#2d5a4a;--green-d:#1e3d31;--green-l:#3d7a64;
+  --orange:#f0a050;--orange-d:#d8823a;
+  --cream:#fefcf8;--cream-d:#f5f0e8;
+  --text:#2a2a2a;--text-m:#5a5a5a;--border:#e8e0d0;
+}
+body{font-family:'Nunito',system-ui,-apple-system,Arial,sans-serif;background:var(--cream);color:var(--text);line-height:1.6}
+.tr{max-width:700px;margin:0 auto;padding:14px 16px 168px;   /* room for the help button under the last answer */
+  --tc-ink:var(--text);--tc-soft:var(--text-m);--tc-line:var(--border);--tc-card:var(--surface,#fff);--tc-accent:var(--lap-ink,var(--green));--tc-fill:var(--lap-ink,var(--green));--tc-focus:var(--orange)}
+.tr-lead{font-size:.92rem;line-height:1.5;margin:2px 2px 14px}
+.tr-h{font-size:1.05rem;line-height:1.3;color:var(--text);margin:20px 2px 8px;font-weight:800;display:flex;align-items:center;gap:8px}
+.tr-count{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;padding:0 7px;border-radius:12px;background:var(--orange);color:var(--lap-on-orange,#3a2a12);font-size:.8rem;font-weight:800}
+.tr-list{list-style:none;display:grid;gap:12px}
+.tc-q{scroll-margin-top:70px}
+.tr-mine{font-size:1rem;font-weight:800;line-height:1.4;margin-top:2px}
+.tr-sub{font-size:.86rem;color:var(--text-m);line-height:1.5;overflow-wrap:anywhere}
+.tr-why{font-size:.9rem;line-height:1.5;background:var(--lap-tint-orange,#fdf5e8);border-left:3px solid var(--orange);border-radius:8px;padding:9px 11px;margin-top:10px;color:var(--text)}
+.tr-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.tr-btn{min-height:44px;padding:8px 14px;border-radius:12px;border:1.5px solid var(--border);background:var(--cream);color:var(--lap-ink,var(--green));font:800 .9rem/1.3 Nunito,system-ui,sans-serif;cursor:pointer}
+.tr-btn:focus-visible,.tr-done:focus-visible,.tr details summary:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
+.tr-done{background:var(--lap-tint-green,#e4f3ea);border:1px solid var(--border);border-left:4px solid var(--lap-ink,var(--green));border-radius:10px;padding:11px 13px;margin-bottom:14px;font-size:.95rem;font-weight:700;color:var(--text)}
+.tr details{margin-top:10px}
+.tr details summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:.9rem;font-weight:800;color:var(--lap-ink,var(--green))}
+.tr-skel{height:120px;margin-top:10px;border-radius:14px;background:var(--cream-d)}
+</style>
+<link rel="stylesheet" href="/css/parents-app.css" data-parents-app-css="1">
+<script src="/js/lap-boot.js"></script>
+<script src="/pwa.js" defer></script>
+</head>
+<body>
+<main class="tr" id="tr">
+  <h1 style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">Trips</h1>
+  <div id="tr-msg" role="status" aria-live="polite"></div>
+  <div id="tr-body"><div class="tr-skel" aria-hidden="true"></div></div>
+</main>
+<script src="/js/wren-parent-empty.js"></script>
+<script src="/js/wren-trip-card.js?v=y28"></script>
+<script>
+(function () {
+  'use strict';
+  var API = '/welcome/trips/api', C = window.WrenTripCard, esc = C.esc;
+  var body = document.getElementById('tr-body'), msg = document.getElementById('tr-msg');
+  var STATE = null, OPEN = {}, BUSY = false;
+
+  function j(url, opts) {
+    return fetch(url, Object.assign({ credentials: 'same-origin' }, opts || {})).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (b) { b._status = r.status; b._ok = r.ok; return b; });
+    });
+  }
+  var key = function (i) { return 't' + i.request_id + '-' + i.child_id; };
+  function when(iso) { try { return new Date(iso).toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' }).replace(',', ''); } catch (e) { return ''; } }
+  function say(text) { msg.innerHTML = text ? '<div class="tr-done" tabindex="-1">' + esc(text) + '</div>' : ''; }
+
+  function mine(i) {
+    var m = i.mine; if (!m) return '';
+    return '<p class="tr-mine">' + esc(i.child_name) + ': you said ' + m.answer + '</p>' +
+      '<p class="tr-sub">' + esc(when(m.at)) + ', ' + esc(m.how) + (m.by ? ', by ' + esc(m.by) : '') + '.' + (m.in_app ? '' : ' A member of staff wrote this down for you.') + '</p>' +
+      (m.note ? '<p class="tr-sub">Your note: ' + esc(m.note) + '</p>' : '') +
+      (m.counts && !m.same_words ? '<p class="tr-sub">We have changed some of the wording since then. Your answer still counts.</p>' : '');
+  }
+  function read(i) {      // what they had in front of them when they answered: the frozen copy, not today's wording
+    return i.mine ? '<details><summary>What you read when you answered</summary><div style="margin-top:6px">' + C.details(i.mine.read) + '</div></details>' : '';
+  }
+
+  function waiting(i) {
+    var again = i.mine ? '<p class="tr-why" style="margin:0 0 12px">This trip has changed since you answered, so we need a new answer. You said ' + i.mine.answer + ' to the earlier details.</p>' : '';
+    return '<li class="tc" id="' + key(i) + '">' + again + C.details(i.shown) + C.question(i.shown, { id: key(i), names: i.names }) + '<div class="tr-err" role="alert"></div>' + read(i) + '</li>';
+  }
+  function answered(i) {
+    if (OPEN[key(i)] && i.can_answer) {
+      return '<li class="tc" id="' + key(i) + '">' + C.details(i.shown) + '<div style="margin-top:12px">' + mine(i) + '</div>' + C.question(i.shown, { id: key(i), names: i.names, note: i.mine && i.mine.note, name: i.mine && i.mine.by }) +
+        '<div class="tr-err" role="alert"></div><div class="tr-acts"><button type="button" class="tr-btn" data-keep="' + key(i) + '">Keep my answer</button></div></li>';
+    }
+    return '<li class="tc" id="' + key(i) + '">' + C.details(i.shown) + '<div style="margin-top:12px;border-top:1px solid var(--border);padding-top:12px">' + (i.mine ? mine(i) : '<p class="tr-mine">' + esc(i.child_name) + ': no answer from you</p>') + '</div>' +
+      (i.why_not ? '<p class="tr-why">' + esc(i.why_not) + '</p>' : '<div class="tr-acts"><button type="button" class="tr-btn" data-change="' + key(i) + '">Change my answer</button></div>') + read(i) + '</li>';
+  }
+  function past(i) {
+    return '<li class="tc"><h3 class="tc-t" style="font-size:1rem">' + esc(i.shown.title) + '</h3><p class="tr-sub">' + esc(i.shown.lines[0].text) + '</p>' +
+      (i.mine ? mine(i) : '<p class="tr-mine">' + esc(i.child_name) + ': no answer from you</p>') + '<p class="tr-sub">' + esc(i.why_not) + '</p>' + read(i) + '</li>';
+  }
+  function draw() {
+    var s = STATE, h = '<p class="tr-lead">Say yes or no to a trip for each child. You can change your answer until the trip leaves.</p>';
+    if (s.waiting.length) h += '<h2 class="tr-h">Waiting for you <span class="tr-count">' + s.waiting.length + '</span></h2><ul class="tr-list">' + s.waiting.map(waiting).join('') + '</ul>';
+    if (s.answered.length) h += '<h2 class="tr-h">Your answers</h2><ul class="tr-list">' + s.answered.map(answered).join('') + '</ul>';
+    if (s.past.length) h += '<h2 class="tr-h">Earlier trips</h2><ul class="tr-list">' + s.past.map(past).join('') + '</ul>';
+    if (!s.waiting.length && !s.answered.length) h = '<p class="tr-lead">There is no trip to answer at the moment. When there is one it will be here, and on your home page.</p>' + (s.past.length ? h.slice(h.indexOf('<h2')) : '');
+    body.innerHTML = h;
+  }
+  function load() {
+    return j(API + '/state').then(function (s) {
+      if (!s._ok || !Array.isArray(s.waiting)) throw new Error('HTTP ' + s._status);
+      STATE = s; draw();
+    }).catch(function () {
+      if (window.WrenParentEmpty) WrenParentEmpty.render(body, navigator.onLine === false ? 'offline' : 'error', { action: { label: 'Try again', onClick: load } });
+      else body.innerHTML = '<p class="tr-lead">We could not load your trips. Please try again in a moment.</p>';
+    });
+  }
+  function find(k) { return STATE.waiting.concat(STATE.answered).filter(function (i) { return key(i) === k; })[0]; }
+
+  function answer(btn) {
+    if (BUSY) return;
+    var li = btn.closest('li'), k = li.id, i = find(k), err = li.querySelector('.tr-err'), nm = document.getElementById(k + '-name'), who = li.querySelector('input[type=radio]:checked');
+    err.innerHTML = '';
+    function fail(t, el) { err.innerHTML = '<p class="tr-why">' + esc(t) + '</p>'; if (el) el.focus(); }
+    if (nm && nm.value.trim().length < 2) return fail('Please type your name.', nm);
+    if (i.names.length > 1 && !who) return fail('Please say which of you is answering.', li.querySelector('input[type=radio]'));
+    BUSY = true; var all = li.querySelectorAll('[data-tc-answer]'); all.forEach(function (b) { b.disabled = true; });
+    var said = btn.getAttribute('data-tc-answer');
+    j(API + '/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: i.request_id, child_id: i.child_id, answer: said, seen: i.seen,
+      note: document.getElementById(k + '-note').value, name: nm ? nm.value : undefined, who: who ? who.value : undefined }) }).then(function (r) {
+      BUSY = false;
+      if (r._ok) {
+        delete OPEN[k]; STATE = r.state; draw();
+        say('Thank you. We have your answer: ' + (said === 'yes' ? 'yes, ' + i.child_name + ' can go.' : 'no, ' + i.child_name + ' will not go.'));
+        msg.firstChild.focus(); window.scrollTo(0, 0); return;
+      }
+      if (r._status === 409 || r._status === 404) return load().then(function () { say(r.error); msg.firstChild.focus(); window.scrollTo(0, 0); });
+      all.forEach(function (b) { b.disabled = false; });
+      fail(r.message || (r._status < 500 && r.error) || 'That did not save. Please try again.');
+    }).catch(function () {
+      BUSY = false; all.forEach(function (b) { b.disabled = false; });
+      fail('We could not save your answer. Please check your connection and try again.');
+    });
+  }
+  body.addEventListener('click', function (e) {
+    var a = e.target.closest('[data-tc-answer]'), c = e.target.closest('[data-change]'), k = e.target.closest('[data-keep]');
+    if (a) return answer(a);
+    if (c || k) {
+      var id = (c || k).getAttribute(c ? 'data-change' : 'data-keep'); if (c) OPEN[id] = 1; else delete OPEN[id];
+      say(''); draw();
+      var li = document.getElementById(id), to = li && li.querySelector(c ? '[data-tc-answer]' : '[data-change]'); if (to) to.focus();
+    }
+  });
+  load();
+})();
+</script>
+</body>
+</html>

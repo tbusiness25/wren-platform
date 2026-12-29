@@ -1,0 +1,266 @@
+/* wren-phone.css — b552 (2026-11-04). The softphone that lives in the shell.
+ *
+ * Tokens only (var(--c-*)), no bare hex, so it follows whichever theme the page
+ * is on — light and dark, on Nest, Seed and Roost. It is loaded by
+ * public/js/wren-phone.js, not by any page, so a page cannot get the styles
+ * without the behaviour.
+ *
+ * Everything is fixed-position and high z-index on purpose: a ringing phone has
+ * to be visible over a modal, a tour overlay and the EY bottom bar.
+ */
+
+:root {
+  --wph-z: 2147483000;            /* above Wren's modals (1000s) and the tour overlay */
+  --wph-ring-size: 72px;
+}
+
+/* ── The duty pill: "Tap to go on duty" ─────────────────────────────────────
+ * Chrome only allows a ring tone after the user has interacted with the page
+ * (developer.chrome.com/blog/autoplay). One tap unlocks the AudioContext for
+ * the life of the page, so this pill is not decoration — without it the first
+ * call of the day rings silently.
+ */
+.wph-duty {
+  position: fixed;
+  right: 14px;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  z-index: 150;                 /* over the tab bar (100), under every drawer, sheet and dialog (199 and up): it was sitting on their buttons (staff-app:87) */
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--c-border-strong);
+  background: var(--c-surface-solid);
+  color: var(--c-text);
+  font: 600 0.82rem/1.2 system-ui, -apple-system, "Segoe UI", sans-serif;
+  cursor: pointer;
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--c-shadow-ink) 35%, transparent);
+}
+.wph-duty:focus-visible { outline: 3px solid var(--c-focus); outline-offset: 2px; }
+.wph-duty[hidden] { display: none !important; }
+.wph-duty .wph-dot {
+  width: 9px; height: 9px; border-radius: 50%;
+  background: var(--c-muted); flex: 0 0 auto;
+}
+.wph-duty[data-on="1"] .wph-dot { background: var(--c-ok); }
+.wph-duty[data-on="1"] { border-color: color-mix(in srgb, var(--c-ok) 55%, var(--c-border-strong)); }
+
+/* EY tablets have a bottom nav bar; lift the pill above it. */
+body[data-portal="ey"] .wph-duty,
+body[data-portal="hr"] .wph-duty { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+/* bughunt-1124 nest: about half the Nest pages have no data-portal="ey" on <body>, so
+   the pill sat at 14px — on top of the bottom tab bar's "More" tab (sleep chart,
+   planning, …). Key off the EY tab bar itself. :where() keeps the specificity low
+   so the install-bar lifts below still win. And on Nest the right-hand corner
+   belongs to each page's own add button (diary +, My Tasks +, Ask Wren), which
+   the pill was covering — so on Nest it stands bottom-LEFT instead. */
+body:where(.wren-app-shell:not(.no-bottom-nav):has(#wren-app-bottom.is-ey)) .wph-duty { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+body:where(:has(#wren-app-bottom.is-ey)) .wph-duty,
+body[data-portal="ey"] .wph-duty { right: auto; left: 14px; }
+/* bughunt-1124: the "Use … as an app" install bar (wren-install.js) sits in the
+   same bottom-right spot on phones and the pill covered its Install button.
+   While that bar is on screen, stand the pill on top of it instead. */
+body:has(#wren-install-bar) .wph-duty { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+body.wren-app-shell:not(.no-bottom-nav):has(#wren-install-bar) .wph-duty { bottom: calc(160px + env(safe-area-inset-bottom, 0px)); }
+
+body:where(:has(#wren-app-bottom.is-ey)) .wph-duty,
+body[data-portal="ey"] .wph-duty { min-height: 44px; }
+body.wm-app:has(#wren-app-bottom.is-ey):has(.wph-duty:not([hidden])) .wm-stage { margin-bottom: 56px; }
+body.wm-app:not(.no-bottom-nav):has(#wren-app-bottom.is-ey):not(:has(#wren-install-bar)) .wph-duty { bottom: calc(70px + env(safe-area-inset-bottom, 0px)); }
+
+/* ── The incoming-call banner ───────────────────────────────────────────────*/
+.wph-scrim {
+  position: fixed; inset: 0; z-index: var(--wph-z);
+  background: var(--c-scrim);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: max(16px, env(safe-area-inset-top, 0px)) 16px 16px;
+}
+.wph-scrim[hidden] { display: none !important; }
+
+.wph-card {
+  width: 100%; max-width: 420px;
+  background: var(--c-surface-solid);
+  color: var(--c-text);
+  border: 1px solid var(--c-border-strong);
+  border-radius: 18px;
+  padding: 18px;
+  box-shadow: 0 24px 60px color-mix(in srgb, var(--c-shadow-ink) 55%, transparent);
+  font: 400 0.95rem/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.wph-card[data-state="connected"] { border-color: color-mix(in srgb, var(--c-ok) 55%, var(--c-border-strong)); }
+
+.wph-kicker {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--c-muted); margin-bottom: 10px;
+}
+.wph-kicker .wph-pulse {
+  width: 10px; height: 10px; border-radius: 50%;
+  background: var(--c-ok);
+  animation: wph-pulse 1.1s ease-in-out infinite;
+}
+@keyframes wph-pulse {
+  0%, 100% { transform: scale(1);   opacity: 1; }
+  50%      { transform: scale(1.5); opacity: 0.45; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wph-kicker .wph-pulse { animation: none; }
+}
+.wph-sim {
+  margin-left: auto; font-size: 0.64rem; letter-spacing: 0.04em;
+  padding: 2px 7px; border-radius: 999px;
+  background: color-mix(in srgb, var(--c-warn) 22%, transparent);
+  color: var(--c-text); border: 1px solid color-mix(in srgb, var(--c-warn) 55%, transparent);
+}
+
+.wph-who { font-size: 1.4rem; font-weight: 700; line-height: 1.2; word-break: break-word; }
+.wph-sub { color: var(--c-muted); font-size: 0.84rem; margin-top: 4px; }
+.wph-meta { color: var(--c-muted); font-size: 0.76rem; margin-top: 10px; }
+
+.wph-actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+.wph-btn {
+  flex: 1 1 auto; min-width: 110px; min-height: 48px;
+  border-radius: 12px; border: 1px solid var(--c-border-strong);
+  background: var(--c-surface-2); color: var(--c-text);
+  font: 700 0.92rem/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+}
+.wph-btn:focus-visible { outline: 3px solid var(--c-focus); outline-offset: 2px; }
+.wph-btn:disabled { opacity: 0.5; cursor: default; }
+.wph-btn-answer  { background: var(--c-ok);     color: var(--c-on-fill); border-color: transparent; }
+.wph-btn-decline { background: var(--c-danger); color: var(--c-on-fill); border-color: transparent; }
+.wph-btn-sm { min-width: 0; min-height: 40px; flex: 0 0 auto; padding: 0 14px; font-size: 0.82rem; }
+.wph-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--c-blue) 30%, var(--c-surface-2));
+  border-color: color-mix(in srgb, var(--c-blue) 60%, transparent);
+}
+
+.wph-transfer { margin-top: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.wph-select {
+  flex: 1 1 140px; min-height: 40px; padding: 0 10px;
+  border-radius: 10px; border: 1px solid var(--c-border-strong);
+  background: var(--c-surface-2); color: var(--c-text); font-size: 0.86rem;
+}
+
+/* ── The dial pad ───────────────────────────────────────────────────────────*/
+.wph-pad { max-width: 320px; }
+.wph-pad-display {
+  width: 100%; box-sizing: border-box;
+  font: 600 1.35rem/1.2 ui-monospace, "SF Mono", Menlo, monospace;
+  text-align: center; letter-spacing: 0.04em;
+  padding: 12px; margin-bottom: 4px;
+  border-radius: 12px; border: 1px solid var(--c-border-strong);
+  background: var(--c-surface-2); color: var(--c-text);
+}
+.wph-pad-note {
+  font-size: 0.74rem; color: var(--c-muted); text-align: center;
+  margin: 6px 0 12px; line-height: 1.35;
+}
+.wph-pad-warn {
+  font-size: 0.8rem; margin: 6px 0 12px; padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--c-surface);
+  border-left: 4px solid var(--c-danger);
+  color: var(--c-text);
+}
+.wph-pad-warn[hidden] { display: none !important; }
+.wph-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.wph-key {
+  min-height: var(--wph-ring-size);
+  border-radius: 14px; border: 1px solid var(--c-border-strong);
+  background: var(--c-surface-2); color: var(--c-text);
+  font: 600 1.25rem/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+.wph-key:active { background: color-mix(in srgb, var(--c-blue) 25%, var(--c-surface-2)); }
+.wph-key:focus-visible { outline: 3px solid var(--c-focus); outline-offset: 2px; }
+
+/* ── The call bar: a live call, minimised ───────────────────────────────────*/
+.wph-bar {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  top: calc(8px + env(safe-area-inset-top, 0px));
+  z-index: calc(var(--wph-z) - 5);
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 12px; border-radius: 999px;
+  background: var(--c-surface-solid); color: var(--c-text);
+  border: 1px solid color-mix(in srgb, var(--c-ok) 55%, var(--c-border-strong));
+  font: 600 0.82rem/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  box-shadow: 0 8px 26px color-mix(in srgb, var(--c-shadow-ink) 45%, transparent);
+  max-width: calc(100vw - 32px);
+}
+.wph-bar[hidden] { display: none !important; }
+.wph-bar .wph-timer { font-variant-numeric: tabular-nums; color: var(--c-muted); }
+
+/* ── Toast (a refusal, a missed call) ───────────────────────────────────────*/
+.wph-toast {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  z-index: var(--wph-z);
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 11px 15px; border-radius: 12px;
+  background: var(--c-surface-solid); color: var(--c-text);
+  border: 1px solid var(--c-border-strong);
+  border-left: 4px solid var(--c-warn);
+  font: 500 0.86rem/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--c-shadow-ink) 45%, transparent);
+}
+.wph-toast[data-tone="bad"]  { border-left-color: var(--c-danger); }
+.wph-toast[data-tone="good"] { border-left-color: var(--c-ok); }
+
+@media (max-width: 420px) {
+  .wph-card { padding: 14px; border-radius: 14px; }
+  .wph-who { font-size: 1.2rem; }
+  .wph-btn { min-width: 92px; }
+}
+
+/* ── b573 — app-to-app (WebRTC) calls ───────────────────────────────────────
+ * The "Rooms & people" tab beside the dial pad, and the ringing/connected
+ * card for an app call (reuses .wph-card/.wph-actions/.wph-btn above — only
+ * the tab strip and the target list are new).
+ */
+.wph-tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+.wph-tab {
+  flex: 1 1 auto; min-height: 40px;
+  border-radius: 10px; border: 1px solid var(--c-border-strong);
+  background: var(--c-surface-2); color: var(--c-muted);
+  font: 600 0.82rem/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+.wph-tab:focus-visible { outline: 3px solid var(--c-focus); outline-offset: 2px; }
+.wph-tab[aria-pressed="true"] {
+  background: var(--c-blue); color: var(--c-on-fill); border-color: transparent;
+}
+
+.wph-app-body { max-width: 340px; }
+.wph-app-targets { max-height: 340px; overflow-y: auto; margin: 0 -4px; }
+.wph-app-loading { color: var(--c-muted); font-size: 0.86rem; padding: 10px 4px; text-align: center; }
+.wph-app-section {
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--c-muted); margin: 14px 4px 6px;
+}
+.wph-app-section:first-child { margin-top: 4px; }
+.wph-app-row {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  min-height: 48px; padding: 8px 10px; margin-bottom: 4px;
+  border-radius: 12px; border: 1px solid var(--c-border-strong);
+  background: var(--c-surface-2); color: var(--c-text);
+  font: 500 0.9rem/1.2 system-ui, -apple-system, "Segoe UI", sans-serif;
+  text-align: left; cursor: pointer;
+}
+.wph-app-row:focus-visible { outline: 3px solid var(--c-focus); outline-offset: 2px; }
+.wph-app-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c-muted); flex: 0 0 auto; }
+.wph-app-dot[data-online="1"] { background: var(--c-ok); }
+.wph-app-row-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.wph-app-row-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wph-app-row-sub { font-size: 0.72rem; color: var(--c-muted); }
+
+/* "Family" — find a parent to call by their child's name. */
+.wph-app-search-wrap { margin: 0 4px 8px; }
+.wph-app-search {
+  width: 100%; box-sizing: border-box; min-height: 40px;
+  padding: 0 12px; border-radius: 10px; border: 1px solid var(--c-border-strong);
+  background: var(--c-surface-2); color: var(--c-text);
+  font: 500 0.86rem/1.2 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.wph-app-search:focus-visible { outline: 3px solid var(--c-focus); outline-offset: 2px; }

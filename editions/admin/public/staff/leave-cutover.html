@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="wren-edition" content="admin">
+  <title>Move from BrightHR — Wren Admin</title>
+  <link rel="stylesheet" href="/css/wren.css">
+  <script src="/js/wren-theme.js?v=b351"></script>
+  <link rel="stylesheet" href="/css/wren-shell-v2.css">
+  <script src="/icons/wren-icons.js?v=b146" defer></script>
+  <script src="/js/wren-shell-v2.js" defer></script>
+  <style>
+    /* b711 — tokens only. */
+    .co-panel{background:var(--c-surface);border:1px solid var(--c-border);border-radius:14px;padding:16px;margin-bottom:16px;color:var(--c-text)}
+    .co-panel h3{margin:0 0 6px;font-size:1rem} .co-hint{font-size:.82rem;color:var(--c-muted);line-height:1.55;margin-bottom:10px}
+    .co-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+    .co-panel input,.co-panel select,.co-panel textarea{background:var(--c-surface-2);color:var(--c-text);border:1px solid var(--c-border-strong);border-radius:8px;padding:8px 10px;font:inherit;min-height:40px;box-sizing:border-box}
+    .co-panel label{max-width:100%;min-width:0} .co-panel input,.co-panel select{max-width:100%} .co-panel input[type=file]{width:100%;overflow:hidden}
+    .co-panel textarea{width:100%;min-height:110px;font-family:monospace;font-size:.82rem}
+    .co-btn{background:var(--c-blue);color:var(--c-on-blue);border:0;border-radius:9px;padding:0 14px;min-height:40px;font:700 .86rem inherit;font-family:inherit;cursor:pointer}
+    .co-btn.sec{background:var(--c-surface-2);color:var(--c-text);border:1px solid var(--c-border-strong)} .co-btn:disabled{opacity:.5;cursor:default}
+    .co-person{border:1px solid var(--c-border);border-radius:12px;padding:12px;margin-bottom:10px}
+    .co-top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;font-weight:700}
+    .co-pill{font-size:.72rem;font-weight:800;border-radius:999px;padding:3px 10px;border:1px solid var(--c-border-strong)}
+    .co-pill.matches,.co-pill.accepted{background:color-mix(in srgb, var(--c-ok) 22%, transparent)} .co-pill.differs{background:color-mix(in srgb, var(--c-danger) 25%, transparent)}
+    .co-pill.missing{background:color-mix(in srgb, var(--c-warn) 25%, transparent)}
+    .co-nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;font-size:.84rem;margin-bottom:8px} .co-nums span{display:block;font-size:.7rem;color:var(--c-muted);text-transform:uppercase}
+    .co-panel label{font-size:.78rem;color:var(--c-muted);display:flex;flex-direction:column;gap:3px}
+    .co-scroll{overflow-x:auto} table.co-tbl{width:100%;border-collapse:collapse;font-size:.84rem} .co-tbl td,.co-tbl th{padding:6px 8px;border-bottom:1px solid var(--c-border);text-align:left}
+  </style>
+</head>
+<body>
+<div id="wren-content">
+  <div class="page-header">
+    <div><div class="page-title">Move from BrightHR</div><div class="page-subtitle">Opening balances, the check, and the switch</div></div>
+    <a href="/roost/time-off.html?wm=today" class="btn btn-secondary btn-sm">&larr; Time off</a>
+  </div>
+
+  <div class="co-panel">
+    <h3>The switch</h3>
+    <div class="co-hint" id="co-switch">Loading…</div>
+    <div class="co-row">
+      <label>Wren takes over from <input type="date" id="co-date"></label>
+      <button class="co-btn sec" id="co-savedate">Save date</button>
+      <button class="co-btn" id="co-golive" disabled>Go live</button>
+      <span class="co-hint" id="co-msg" role="status" style="margin:0"></span>
+    </div>
+    <div class="co-hint">Until you press Go live (and the date has arrived), staff are told to keep booking in BrightHR and the nightly import carries on. Nothing here sends anything to anyone.</div>
+  </div>
+
+  <div class="co-panel">
+    <h3>1. Paste BrightHR’s “holiday remaining” export</h3>
+    <div class="co-hint">Copy the rows from the spreadsheet (with the header row) and paste them, or choose a CSV file. It needs a name column and a “remaining” column. A TOIL column is read if there is one. Check first; nothing is saved if any line is unclear.</div>
+    <div class="co-row"><input type="file" id="co-file" accept=".csv,.tsv,.txt"><label>The figures are in <select id="co-unit"><option value="">…as the file says</option><option value="hours">hours</option><option value="days">days</option></select></label></div>
+    <textarea id="co-text" aria-label="Pasted export"></textarea>
+    <div class="co-row" style="margin-top:8px"><button class="co-btn sec" id="co-check">Check</button><button class="co-btn" id="co-apply" disabled>Save these figures</button></div>
+    <div id="co-preview"></div>
+  </div>
+
+  <div class="co-panel">
+    <h3>2. Check each person, at <span id="co-asat">31 December</span></h3>
+    <div class="co-hint" id="co-count"></div>
+    <div id="co-people">Loading…</div>
+  </div>
+
+  <div class="co-panel">
+    <h3>Working patterns still missing</h3>
+    <div class="co-hint">Holiday cannot be worked out without a working pattern with times. Wren can draft one from the old rota history. It never fills in hours it has not seen, and nothing changes until you confirm.</div>
+    <div class="co-row"><button class="co-btn sec" id="co-draft">Draft from rota history</button></div>
+    <div id="co-patterns"></div>
+  </div>
+</div>
+<script>
+(function () {
+  var $ = function (i) { return document.getElementById(i); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); };
+  var h = function (n) { return n == null ? '—' : n + ' h'; };
+  var why = function (e) { return (e && (e.error || e.message)) || 'That did not work.'; };
+  var R = null;
+  var STATUS = { matches: 'Matches', differs: 'Differs', missing: 'No BrightHR figure', accepted: 'Accepted' };
+  var DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+  async function load() {
+    try { R = await Wren.api('/api/leave/cutover'); } catch (e) { $('co-people').textContent = why(e); return; }
+    var s = R.switch;
+    $('co-switch').innerHTML = s.live ? '<strong>Wren is live</strong> since ' + esc(s.live_from) + '.' : (s.cutover_date
+      ? 'Date set: <strong>' + esc(s.cutover_date) + '</strong>. ' + (s.due ? 'It has arrived; waiting for Go live.' : 'BrightHR is still where holiday is booked.')
+      : 'No date set. BrightHR is still the source.');
+    $('co-date').value = s.cutover_date || '';
+    $('co-golive').disabled = !(R.can_go_live && s.cutover_date && !s.golive_date);
+    $('co-asat').textContent = new Date(R.as_at + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+    $('co-count').textContent = R.blocking ? R.blocking + ' of ' + R.rows.length + ' still block going live (more than ' + R.tolerance_hours + ' h apart, or no figure).' : 'All ' + R.rows.length + ' match or are accepted.';
+    $('co-people').innerHTML = R.rows.map(function (p) {
+      return '<div class="co-person" data-id="' + p.staff_id + '" data-status="' + p.status + '"><div class="co-top"><a href="/staff/my-hr.html?staff=' + p.staff_id + '">' + esc(p.name) + '</a><span class="co-pill ' + p.status + '">' + STATUS[p.status] + '</span></div>'
+        + '<div class="co-nums"><div><span>Wren remaining</span>' + h(p.wren_hours) + (p.wren_reason ? '<br><small>' + esc(p.wren_reason) + '</small>' : '') + '</div>'
+        + '<div><span>BrightHR remaining</span>' + h(p.brighthr_hours) + (p.brighthr_unit === 'days' ? ' <small>(' + p.brighthr_value + ' days)</small>' : '') + '</div>'
+        + '<div><span>Difference</span>' + h(p.difference_hours) + '</div><div><span>TOIL: Wren / BrightHR</span>' + h(p.wren_toil_hours) + ' / ' + h(p.brighthr_toil_hours) + '</div></div>'
+        + (p.accept_note && p.accepted_at ? '<div class="co-hint">Accepted: ' + esc(p.accept_note) + '</div>' : '')
+        + '<div class="co-row"><label>BrightHR figure<input type="number" step="0.25" data-f="value" style="width:110px" value="' + (p.brighthr_value == null ? '' : p.brighthr_value) + '"></label>'
+        + '<label>Unit<select data-f="unit"><option value="hours">hours</option><option value="days"' + (p.brighthr_unit === 'days' ? ' selected' : '') + '>days</option></select></label>'
+        + '<label>TOIL hours<input type="number" step="0.25" data-f="toil" style="width:90px" value="' + (p.brighthr_toil_hours == null ? '' : p.brighthr_toil_hours) + '"></label>'
+        + '<button class="co-btn sec" data-act="save">Save</button></div>'
+        + '<div class="co-row"><label>Carry into the new year (h)<input type="number" min="0" step="0.25" data-f="carry" style="width:110px" value="' + p.carry_hours + '"></label>'
+        + '<label style="flex:1;min-width:180px">Why accept<input data-f="note" maxlength="500" value="' + esc(p.accept_note || '') + '"></label><button class="co-btn" data-act="accept">Accept</button></div>'
+        + '<div class="co-row"><label>Contract or document (' + p.documents + ' on file, ' + p.contracts + ' contract' + (p.contracts === 1 ? '' : 's') + ')<input type="file" data-f="file" accept=".pdf,.docx,.png,.jpg,.jpeg"></label>'
+        + '<label>Type<select data-f="cat"><option value="contract">Contract</option><option value="certificate">Certificate</option><option value="other">Other</option></select></label>'
+        + '<label>Who sees it<select data-f="vis"><option value="staff">The person and managers</option><option value="confidential">Managers only</option></select></label>'
+        + '<button class="co-btn sec" data-act="upload">Upload</button></div><div class="co-hint" data-said role="status" style="margin:0"></div></div>';
+    }).join('') || '<div class="co-hint">Nobody to check.</div>';
+    loadPatterns();
+  }
+  async function loadPatterns() {
+    var r; try { r = await Wren.api('/api/leave/patterns'); } catch (e) { $('co-patterns').textContent = why(e); return; }
+    $('co-patterns').innerHTML = r.drafts.map(function (d) {
+      var b = d.basis || {};
+      return '<div class="co-person" data-pid="' + d.id + '"><div class="co-top"><span>' + esc(d.name) + ' (staff ' + d.staff_id + ')</span></div>'
+        + (d.days ? '<div class="co-scroll"><table class="co-tbl"><tr>' + d.days.map(function (x) { return '<th>' + DAYS[x.day_of_week] + '</th>'; }).join('') + '</tr><tr>'
+          + d.days.map(function (x) { return '<td>' + (x.is_off ? 'off' : esc(x.shift_start) + '–' + esc(x.shift_end) + '<br><small>' + x.hours + ' h, ' + x.break_minutes + ' min break' + (x.break_assumed ? ' (assumed)' : '') + '</small>') + '</td>'; }).join('')
+          + '</tr></table></div><div class="co-hint">' + b.weekly_hours + ' h a week, from ' + b.weeks + ' weeks of rota history ending ' + esc(b.last) + '.</div><div class="co-row"><button class="co-btn" data-pact="confirm">Confirm this pattern</button><button class="co-btn sec" data-pact="dismiss">Not right</button></div>'
+          : '<div class="co-hint">' + esc(b.reason || 'No proposal.') + ' Set it by hand on <a href="/staff/leave-person.html?staff=' + d.staff_id + '">their leave record</a>.</div>') + '</div>';
+    }).join('') || '<div class="co-hint">No drafts waiting.</div>';
+  }
+  function boot() {
+    $('co-file').onchange = function () { var f = this.files[0]; if (f) f.text().then(function (t) { $('co-text').value = t; $('co-apply').disabled = true; }); };
+    $('co-text').oninput = function () { $('co-apply').disabled = true; };
+    async function run(apply) {
+      var out = $('co-preview');
+      try {
+        var r = await Wren.api('/api/leave/cutover/import', { method: 'POST', body: { text: $('co-text').value, unit: $('co-unit').value, apply: apply } });
+        out.innerHTML = '<div class="co-hint">' + (apply && !r.problems ? r.written + ' saved.' : r.rows.length + ' lines, ' + r.problems + ' to sort out.') + '</div><div class="co-scroll"><table class="co-tbl"><tr><th>Line</th><th>Name</th><th>Remaining</th><th>TOIL</th><th></th></tr>'
+          + r.rows.map(function (x) { return '<tr><td>' + x.line + '</td><td>' + esc(x.who) + '</td><td>' + (x.value == null ? '—' : x.value + ' ' + (x.unit || '')) + '</td><td>' + (x.toil == null ? '' : x.toil) + '</td><td>' + esc(x.problem || 'ok') + '</td></tr>'; }).join('') + '</table></div>';
+        $('co-apply').disabled = apply || r.problems > 0 || !r.rows.length;
+        if (apply) load();
+      } catch (e) { out.innerHTML = '<div class="co-hint">' + esc((e && e.errors && e.errors.join(' ')) || why(e)) + '</div>'; }
+    }
+    $('co-check').onclick = function () { run(false); };
+    $('co-apply').onclick = function () { run(true); };
+    $('co-savedate').onclick = async function () { try { await Wren.api('/api/leave/cutover/date', { method: 'PUT', body: { date: $('co-date').value } }); $('co-msg').textContent = 'Saved.'; load(); } catch (e) { $('co-msg').textContent = why(e); } };
+    $('co-golive').onclick = async function () { if (!confirm('From now (or from the date, if later) holiday and sickness are booked in Wren and the BrightHR import stops. Go live?')) return; try { await Wren.api('/api/leave/cutover/golive', { method: 'POST', body: {} }); $('co-msg').textContent = 'Done.'; load(); } catch (e) { $('co-msg').textContent = why(e); } };
+    $('co-people').onclick = async function (e) {
+      var b = e.target.closest('[data-act]'); if (!b) return;
+      var box = b.closest('.co-person'), id = box.dataset.id, f = function (n) { return box.querySelector('[data-f="' + n + '"]'); }, said = box.querySelector('[data-said]');
+      b.disabled = true;
+      try {
+        if (b.dataset.act === 'save') await Wren.api('/api/leave/cutover/figure/' + id, { method: 'POST', body: { value: f('value').value, unit: f('unit').value, toil: f('toil').value, carry: f('carry').value } });
+        else if (b.dataset.act === 'accept') await Wren.api('/api/leave/cutover/accept/' + id, { method: 'POST', body: { note: f('note').value, carry: f('carry').value } });
+        else {
+          if (!f('file').files[0]) throw new Error('Choose a file first');
+          var fd = new FormData(); fd.append('subject_type', 'staff'); fd.append('subject_id', id); fd.append('category', f('cat').value); fd.append('visibility', f('vis').value);
+          fd.append('title', f('cat').options[f('cat').selectedIndex].text); fd.append('file', f('file').files[0]);
+          var r = await fetch('/api/person-documents', { method: 'POST', headers: { Authorization: 'Bearer ' + sessionStorage.getItem('wrenToken') }, body: fd });
+          if (!r.ok) throw new Error((await r.json().catch(function () { return {}; })).error || 'Upload failed');
+        }
+        await load();
+      } catch (err) { said.textContent = why(err); b.disabled = false; }
+    };
+    $('co-draft').onclick = async function () { try { await Wren.api('/api/leave/patterns', { method: 'POST', body: {} }); loadPatterns(); } catch (e) { $('co-patterns').textContent = why(e); } };
+    $('co-patterns').onclick = async function (e) {
+      var b = e.target.closest('[data-pact]'); if (!b) return;
+      try { await Wren.api('/api/leave/patterns/' + b.closest('[data-pid]').dataset.pid + '/' + b.dataset.pact, { method: 'POST', body: {} }); load(); } catch (err) { alert(why(err)); }
+    };
+    load();
+  }
+  document.addEventListener('wren:ready', boot);
+})();
+</script>
+</body>
+</html>

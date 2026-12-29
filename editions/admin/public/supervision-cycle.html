@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- b685 (2026-12-01) — this page now lives in Training and supervision → Supervisions → Monthly notes and chats (/roost/training.html#tab=supervisions/cycle).
+     Opened on its own (an old link or bookmark) it goes there, keeping its query and #hash;
+     the tab loads it with ?embed=1 and it runs unchanged. Last standalone version: this file's .bak-b685-20261201 copy. -->
+<script data-b685-guard>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1'){var s=location.search.replace(/^\?/,'');location.replace("/roost/training.html"+(s?'?'+s:'')+"#tab=supervisions/cycle"+(location.hash.length>1?'&h='+encodeURIComponent(location.hash.slice(1)):''));}}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="wren-edition" content="admin">
+<title>Monthly notes and chats — Wren Admin</title>
+<!-- b730f (2026-12-10) — the manager's side of the supervision cycle: who is due, one screen per person, the questions,
+     the setting, and counts across the team. API: /api/supervisions/cycle (managers and deputies only).
+     Nothing here sends anything: the staff member's signature is asked for by the sign-off pop-up when they next open Seed or Nest. -->
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script>
+<link rel="stylesheet" href="/css/wren-shell-v2.css">
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js" defer></script>
+<style>
+/* tokens only, no bare colours. Checked in light and dark at 390px and 1440px. */
+.sc-wrap{max-width:1180px}
+.sc-lead{color:var(--c-muted);font-size:.9rem;line-height:1.55;margin:0 0 14px;max-width:760px}
+.sc-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px}
+.sc-tabs[hidden],.sc-wrap [hidden]{display:none!important}
+.sc-tab{min-height:44px;border:1px solid var(--c-border-strong);background:var(--c-surface);color:var(--c-text);border-radius:12px;padding:0 14px;font:inherit;font-size:.88rem;font-weight:700;cursor:pointer;transition:background .2s ease}
+.sc-tab[aria-selected="true"]{background:var(--c-blue);border-color:var(--c-blue);color:var(--c-on-blue)}
+.sc-card{background:var(--c-surface);border:1px solid var(--c-border);border-radius:12px;padding:16px 18px;margin-bottom:14px}
+.sc-card h2{font-size:1.02rem;margin:0 0 6px;color:var(--c-text)}
+.sc-card h3{font-size:.9rem;margin:14px 0 6px;color:var(--c-text)}
+.sc-sub{font-size:.84rem;color:var(--c-muted);line-height:1.5;margin:0 0 10px}
+.sc-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:0 0 14px}
+.sc-tile{border:1px solid var(--c-border);border-radius:12px;padding:10px 12px;background:var(--c-surface);text-align:left;font:inherit;color:var(--c-text);cursor:pointer;min-height:64px}
+.sc-tile[aria-pressed="true"]{border-color:var(--c-blue);background:color-mix(in srgb,var(--c-blue) 10%,transparent)}
+.sc-tile .k{font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--c-muted)}
+.sc-tile .v{font-size:1.3rem;font-weight:800;margin-top:2px;font-variant-numeric:tabular-nums}
+.sc-tile.bad .v{color:var(--c-danger)} .sc-tile.warn .v{color:var(--c-warn)} .sc-tile.good .v{color:var(--c-ok)}
+.sc-list{border:1px solid var(--c-border);border-radius:12px;background:var(--c-surface);overflow:hidden}
+.sc-person{display:grid;grid-template-columns:minmax(150px,1.4fr) minmax(120px,1fr) minmax(130px,1fr) auto;gap:10px;align-items:center;width:100%;text-align:left;border:0;border-top:1px solid var(--c-border);background:transparent;color:var(--c-text);font:inherit;padding:12px 14px;cursor:pointer;min-height:56px}
+.sc-person:first-child{border-top:0}
+.sc-person:hover{background:color-mix(in srgb,var(--c-blue) 6%,transparent)}
+.sc-person .nm{font-weight:700} .sc-small{font-size:.76rem;color:var(--c-muted);line-height:1.4}
+.sc-pill{display:inline-block;font-size:.66rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase;border-radius:999px;padding:3px 9px;border:1px solid currentColor;white-space:nowrap;color:var(--c-muted)}
+.sc-pill.ok{color:var(--c-ok)} .sc-pill.bad{color:var(--c-danger)} .sc-pill.warn{color:var(--c-warn)} .sc-pill.info{color:var(--c-blue)}
+.sc-dots{display:inline-flex;gap:4px;vertical-align:middle}
+.sc-dot{width:10px;height:10px;border-radius:50%;border:1px solid var(--c-border-strong);display:inline-block}
+.sc-dot.submitted{background:var(--c-ok);border-color:var(--c-ok)} .sc-dot.draft{background:var(--c-warn);border-color:var(--c-warn)}
+.sc-btn{min-height:44px;border-radius:12px;border:1px solid var(--c-border-strong);background:var(--c-surface);color:var(--c-text);font:inherit;font-size:.86rem;font-weight:700;padding:0 14px;cursor:pointer;transition:background .2s ease;display:inline-flex;align-items:center;text-decoration:none}
+.sc-btn.primary{background:var(--c-blue);border-color:var(--c-blue);color:var(--c-on-blue)}
+.sc-btn:disabled{opacity:.6;cursor:default}
+.sc-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.sc-grid{display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:980px){.sc-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.sc-field{width:100%;box-sizing:border-box;border:1px solid var(--c-border-strong);background:var(--c-bg);color:var(--c-text);border-radius:12px;padding:10px 12px;font:inherit;font-size:.95rem;line-height:1.45;min-height:44px}
+textarea.sc-field{min-height:110px;resize:vertical}
+.sc-label{display:block;font-size:.8rem;font-weight:700;color:var(--c-text);margin:10px 0 5px}
+.sc-q{padding:10px 0;border-top:1px solid var(--c-border)} .sc-q:first-of-type{border-top:0}
+.sc-q .ql{font-size:.8rem;font-weight:700;color:var(--c-muted);margin-bottom:3px}
+.sc-q .qa{color:var(--c-text);font-size:.92rem;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.sc-scale{display:inline-grid;grid-template-columns:repeat(5,40px);gap:5px}
+.sc-scale button{min-height:40px;border:1px solid var(--c-border-strong);background:var(--c-surface);color:var(--c-text);border-radius:10px;font:inherit;font-weight:700;cursor:pointer}
+.sc-scale button[aria-pressed="true"]{background:var(--c-blue);border-color:var(--c-blue);color:var(--c-on-blue)}
+.sc-scale button:disabled{cursor:default;opacity:.7}
+.sc-rate{display:grid;grid-template-columns:1fr;gap:6px;padding:9px 0;border-top:1px solid var(--c-border);align-items:center}
+.sc-rate:first-of-type{border-top:0}
+@media(min-width:620px){.sc-rate{grid-template-columns:minmax(0,1fr) 90px 230px}}
+.sc-agenda{margin:0;padding-left:20px;color:var(--c-text);font-size:.92rem;line-height:1.5} .sc-agenda li{margin-bottom:8px}
+.sc-note{border:1px solid var(--c-blue);border-radius:12px;padding:11px 14px;margin:0 0 14px;background:color-mix(in srgb,var(--c-blue) 10%,transparent);font-size:.9rem;line-height:1.55;color:var(--c-text)}
+.sc-note.warn{border-color:var(--c-warn);background:color-mix(in srgb,var(--c-warn) 12%,transparent)}
+.sc-note.ok{border-color:var(--c-ok);background:color-mix(in srgb,var(--c-ok) 10%,transparent)}
+.sc-target{border:1px solid var(--c-border);border-radius:12px;padding:12px;margin-top:10px;background:var(--c-bg)}
+.sc-two{display:grid;grid-template-columns:1fr;gap:10px} @media(min-width:620px){.sc-two{grid-template-columns:180px 1fr}}
+.sc-record{background:var(--c-bg);border:1px solid var(--c-border);border-radius:12px;padding:14px;color:var(--c-text);font-size:.92rem;line-height:1.55;overflow-wrap:anywhere;max-height:60vh;overflow-y:auto}
+.sc-record h1,.sc-record h2,.sc-record h3{font-size:1rem;margin:14px 0 6px}
+table.sc{width:100%;border-collapse:collapse;font-size:.86rem}
+table.sc th{font-size:.68rem;text-transform:uppercase;letter-spacing:.05em;color:var(--c-muted);text-align:left;padding:8px 10px;border-bottom:1px solid var(--c-border)}
+table.sc td{padding:9px 10px;border-bottom:1px solid var(--c-border);color:var(--c-text);vertical-align:middle}
+table.sc tr:last-child td{border-bottom:0} table.sc .num{text-align:right;font-variant-numeric:tabular-nums}
+.sc-scroll{overflow-x:auto}
+.sc-off{opacity:.55}
+@media(max-width:700px){.sc-wrap{padding:0 12px}.sc-person{grid-template-columns:1fr auto}.sc-person .c2,.sc-person .c3{grid-column:1 / -1}}
+</style>
+</head>
+<body>
+<div id="wren-main">
+<div class="sc-wrap">
+  <div class="page-header"><h1 class="page-title">Monthly notes and chats</h1></div>
+  <p class="sc-lead">Each month staff write short notes on Seed. Every one or two months you go through them together in a five-minute chat, add your ratings, feedback and up to three targets, and you both sign. Then the record locks.</p>
+  <div class="sc-tabs" role="tablist" id="sc-tabs">
+    <button class="sc-tab" role="tab" data-view="due" aria-selected="true">Due this month</button>
+    <button class="sc-tab" role="tab" data-view="team" aria-selected="false">Across the team</button>
+    <button class="sc-tab" role="tab" data-view="questions" aria-selected="false">Questions</button>
+    <button class="sc-tab" role="tab" data-view="settings" aria-selected="false">Settings</button>
+  </div>
+  <div id="sc-out"><div class="sc-card" style="color:var(--c-muted)">Loading…</div></div>
+</div>
+</div>
+
+<script>
+(function () {
+  var API = '/api/supervisions/cycle';
+  var $ = function (id) { return document.getElementById(id); };
+  var out = function () { return $('sc-out'); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+  var fmtDay = function (d) { return d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; };
+  var monthName = function (m) { var x = String(m || '').split('-'); return x.length === 2 ? new Date(Date.UTC(+x[0], +x[1] - 1, 1)).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : String(m || ''); };
+  var role = function (r) { return String(r || '').replace(/_/g, ' '); };
+  var toast = function (m, t) { if (window.Wren && Wren.toast) Wren.toast(m, t || 'info'); };
+  var err = function (e, fb) { toast((e && e.error) || fb || 'Something went wrong. Nothing was changed.', 'error'); };
+  var closeModal = function () { document.querySelectorAll('.wren-modal-overlay').forEach(function (m) { m.remove(); }); };
+  var view = 'due', OV = null, filter = null, SET = null, P = null, R = null;
+  var ST = { due: ['Due this month', 'warn'], overdue: ['Overdue', 'bad'], done: ['Signed off', 'ok'], not_due: ['Not due yet', ''] };
+  var NOTE = { none: 'not started', draft: 'draft', submitted: 'handed in' };
+
+  document.addEventListener('wren:ready', function () {
+    var q = new URLSearchParams(location.search);
+    if (q.get('staff')) openPerson(parseInt(q.get('staff'), 10)); else show('due');
+  });
+  $('sc-tabs').addEventListener('click', function (e) { var b = e.target.closest('[data-view]'); if (b) show(b.dataset.view); });
+
+  function show(v) {
+    view = v; P = null; R = null;
+    document.querySelectorAll('.sc-tab').forEach(function (b) { b.setAttribute('aria-selected', String(b.dataset.view === v)); });
+    $('sc-tabs').hidden = false;
+    out().innerHTML = '<div class="sc-card" style="color:var(--c-muted)">Loading…</div>';
+    if (v === 'due' || v === 'team') {
+      Wren.api(API + '/overview').then(function (d) { if (!d) return; OV = d; (v === 'due' ? drawDue : drawTeam)(); }).catch(function (e) { fail(e); });
+    } else {
+      Wren.api(API + '/settings').then(function (d) { if (!d) return; SET = d; (v === 'questions' ? drawQuestions : drawSettings)(); }).catch(function (e) { fail(e); });
+    }
+  }
+  function fail(e) { out().innerHTML = '<div class="sc-note warn">' + esc((e && e.error) || 'This could not be loaded. Please try again.') + '</div>'; }
+
+  // ═══ who is due ═══
+  function drawDue() {
+    var c = OV.counts, people = OV.people.slice();
+    var order = { overdue: 0, due: 1, done: 2, not_due: 3 };
+    people.sort(function (a, b) { return order[a.status] - order[b.status] || a.name.localeCompare(b.name); });
+    if (filter === 'notes_missing') people = people.filter(function (p) { return p.notes_this_month !== 'submitted'; });
+    else if (filter === 'to_sign') people = people.filter(function (p) { return p.review_status === 'awaiting_signatures'; });
+    else if (filter) people = people.filter(function (p) { return p.status === filter; });
+    var tile = function (key, k, v, cls) { return '<button type="button" class="sc-tile ' + (cls || '') + '" data-filter="' + key + '" aria-pressed="' + (filter === key) + '"><div class="k">' + k + '</div><div class="v">' + v + '</div></button>'; };
+    var h = '<p class="sc-sub">' + esc(OV.month_label) + '. The chat happens every ' + (OV.every_months === 1 ? 'month' : 'two months') + ' unless a person has their own setting. Tap a box to filter, tap a person to open their screen.</p>'
+      + '<div class="sc-tiles">'
+      + tile('overdue', 'Overdue', c.overdue, c.overdue ? 'bad' : '')
+      + tile('due', 'Due this month', c.due, c.due ? 'warn' : '')
+      + tile('done', 'Signed off', c.done, c.done ? 'good' : '')
+      + tile('to_sign', 'Waiting for their signature', c.awaiting_signature, '')
+      + tile('notes_missing', 'Notes not handed in', c.people - c.notes_in, '')
+      + '</div>';
+    if (!people.length) h += '<div class="sc-card sc-sub" style="margin:0">Nobody in this group.</div>';
+    else h += '<div class="sc-list" id="sc-people">' + people.map(function (p) {
+      var s = ST[p.status] || ST.not_due;
+      return '<button type="button" class="sc-person" data-person="' + p.staff_id + '">'
+        + '<span><span class="nm">' + esc(p.name) + '</span><br><span class="sc-small">' + esc(role(p.role)) + (p.room_name ? ' · ' + esc(p.room_name) : '') + '</span></span>'
+        + '<span class="c2"><span class="sc-pill ' + s[1] + '">' + s[0] + (p.months_overdue ? ' by ' + p.months_overdue + (p.months_overdue === 1 ? ' month' : ' months') : '') + '</span><br><span class="sc-small">' + (p.status === 'done' ? 'Next ' : 'Due ') + esc(p.due_label) + (p.last_label ? ' · last ' + esc(p.last_label) : ' · no chat yet') + '</span></span>'
+        + '<span class="c3"><span class="sc-dots" aria-hidden="true">' + p.notes_in_period.map(function (n) { return '<span class="sc-dot ' + n.status + '"></span>'; }).join('') + '</span> <span class="sc-small">Notes this month: ' + NOTE[p.notes_this_month] + '</span>'
+        + (p.review_status === 'awaiting_signatures' ? '<br><span class="sc-small">Waiting for their signature</span>' : p.review_status === 'in_review' ? '<br><span class="sc-small">Chat started</span>' : '') + '</span>'
+        + '<span class="sc-small">' + (p.open_targets ? p.open_targets + (p.open_targets === 1 ? ' target' : ' targets') + (p.overdue_targets ? ', ' + p.overdue_targets + ' late' : '') : '') + ' ›</span></button>';
+    }).join('') + '</div>';
+    out().innerHTML = h;
+  }
+
+  // ═══ across the team: numbers only ═══
+  function drawTeam() {
+    var t = OV.team, c = OV.counts;
+    var h = '<p class="sc-sub">' + esc(OV.month_label) + ', from the ' + t.handed_in + ' of ' + c.people + ' sets of notes handed in so far. Numbers only: no names and no words from anybody’s notes.</p>';
+    if (!t.handed_in) { out().innerHTML = h + '<div class="sc-card sc-sub" style="margin:0">Nobody has handed in notes this month yet.</div>'; return; }
+    var tbl = function (rows) { return '<div class="sc-scroll"><table class="sc"><thead><tr><th>Question</th><th class="num">Answered</th><th class="num">Average (of 5)</th><th class="num">Scored 1 or 2</th></tr></thead><tbody>' + rows.map(function (r) { return '<tr><td>' + esc(r.label) + '</td><td class="num">' + r.answered + '</td><td class="num">' + (r.average == null ? '–' : r.average.toFixed(1)) + '</td><td class="num">' + r.low + '</td></tr>'; }).join('') + '</tbody></table></div>'; };
+    h += '<div class="sc-card"><h2>How people are feeling</h2>' + tbl(t.scales) + '</div>';
+    h += '<div class="sc-tiles">'
+      + '<div class="sc-tile" style="cursor:default"><div class="k">Wrote about something hard</div><div class="v">' + t.found_something_hard + '</div></div>'
+      + '<div class="sc-tile" style="cursor:default"><div class="k">Asked for help with a key child</div><div class="v">' + t.key_child_support + '</div></div>'
+      + '<div class="sc-tile" style="cursor:default"><div class="k">Reflected on the CPD theme</div><div class="v">' + t.cpd_reflections + '</div></div>'
+      + '<div class="sc-tile" style="cursor:default"><div class="k">Want more weekly CPD</div><div class="v">' + t.more_weekly_cpd + '</div></div></div>';
+    h += '<div class="sc-card"><h2>Training people asked for</h2>' + (t.training_wanted.length ? '<div class="sc-scroll"><table class="sc"><thead><tr><th>Theme</th><th class="num">People</th></tr></thead><tbody>' + t.training_wanted.map(function (x) { return '<tr><td>' + esc(x.title) + '</td><td class="num">' + x.people + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<p class="sc-sub" style="margin:0">Nobody ticked a theme this month.</p>')
+      + (t.training_other ? '<p class="sc-sub" style="margin:10px 0 0">' + t.training_other + (t.training_other === 1 ? ' person' : ' people') + ' wrote something else they would like to learn. It is on their own screen.</p>' : '') + '</div>';
+    if (t.competencies.length) h += '<div class="sc-card"><h2>How people rate themselves</h2>' + tbl(t.competencies) + '</div>';
+    out().innerHTML = h;
+  }
+
+  // ═══ one person ═══
+  function openPerson(id) {
+    $('sc-tabs').hidden = true; R = null;
+    out().innerHTML = '<div class="sc-card" style="color:var(--c-muted)">Loading…</div>';
+    Wren.api(API + '/person/' + id).then(function (d) {
+      if (!d) return; P = d;
+      var cur = d.reviews.filter(function (r) { return r.current; })[0];
+      if (cur) return openReview(cur.id);
+      drawPerson();
+    }).catch(function (e) { fail(e); });
+  }
+  function personHead() {
+    var s = P.staff, st = P.standing, x = ST[st.status] || ST.not_due;
+    return '<div class="sc-row" style="margin-bottom:12px"><button class="sc-btn" data-back="1">‹ Everyone</button></div>'
+      + '<div class="sc-card"><div class="sc-row" style="justify-content:space-between"><div><h2 style="margin:0">' + esc(s.name) + '</h2><div class="sc-small">' + esc(s.job_title || role(s.role)) + (s.room_name ? ' · ' + esc(s.room_name) : '') + '</div></div>'
+      + '<span class="sc-pill ' + x[1] + '">' + x[0] + '</span></div>'
+      + '<p class="sc-sub" style="margin:10px 0 0">Chat every ' + (st.every_months === 1 ? 'month' : 'two months') + (st.overridden ? ' (their own setting)' : '') + '. ' + (st.status === 'done' ? 'Next due ' : 'Due ') + esc(st.due_label) + '. '
+      + (st.last_month ? 'Last signed off chat: ' + esc(monthName(st.last_month)) + '.' : 'No chat signed off yet.') + '</p>'
+      + '<p class="sc-sub" style="margin:6px 0 0">Notes for ' + esc(P.period_label) + ': ' + P.notes.map(function (n) { return esc(n.label.split(' ')[0]) + ' ' + NOTE[n.status]; }).join(', ') + '.</p></div>';
+  }
+  function pastReviews(exceptId) {
+    var rv = P.reviews.filter(function (r) { return r.id !== exceptId; });
+    var h = '<div class="sc-card"><h2>Earlier chats</h2>';
+    if (!rv.length) h += '<p class="sc-sub" style="margin:0">None yet.</p>';
+    else h += rv.map(function (r) { return '<div class="sc-row" style="justify-content:space-between;padding:8px 0;border-top:1px solid var(--c-border)"><span>' + esc(r.label) + '</span><span class="sc-row"><span class="sc-pill ' + (r.locked ? 'ok' : 'warn') + '">' + (r.locked ? 'Locked' : r.status === 'awaiting_signatures' ? 'Waiting for signature' : 'Started') + '</span><button class="sc-btn" data-review="' + r.id + '">Open</button></span></div>'; }).join('');
+    if (P.reviews.some(function (r) { return r.status !== 'in_review'; })) h += '<div class="sc-row" style="margin-top:12px"><button class="sc-btn" data-person-pdf="' + P.staff.id + '">Supervision record (PDF, last 12 months)</button></div>';
+    return h + '</div>';
+  }
+  function drawPerson() {
+    var h = personHead();
+    if (!P.can_supervise) h += '<div class="sc-note warn">This is you. Nobody writes or signs their own supervision: ask another manager to open yours.</div>';
+    else h += '<div class="sc-card"><h2>This month’s chat</h2><p class="sc-sub">Starting it gives you their notes, what they have done since last time, and a five-minute agenda. Nothing is sent to them until you sign.</p><button class="sc-btn primary" id="sc-start">Start this chat</button></div>';
+    if (P.open_targets.length) h += '<div class="sc-card"><h2>Open targets</h2>' + P.open_targets.map(function (t) { return '<div class="sc-q"><div class="qa">' + esc(t.target_text) + '</div><div class="sc-small">' + (t.due_date ? 'By ' + fmtDay(t.due_date) : 'No date') + (t.overdue ? ' · late' : '') + '</div></div>'; }).join('') + '</div>';
+    out().innerHTML = h + pastReviews(null);
+  }
+
+  function openReview(id) {
+    $('sc-tabs').hidden = true;
+    return Wren.api(API + '/review/' + id).then(function (d) {
+      if (!d) return; R = d;
+      var go = function () { drawReview(); };
+      if (P && P.staff.id === d.staff.id) return go();
+      return Wren.api(API + '/person/' + d.staff.id).then(function (p) { P = p; go(); });
+    }).catch(function (e) { fail(e); });
+  }
+
+  function answerHtml(q, v) {
+    if (v == null) return '';
+    if (q.kind === 'scale') return '<strong>' + v + ' out of 5</strong>';
+    if (q.kind === 'text') return esc(v);
+    if (q.kind === 'practice') return esc(v.text || '') + (v.observation_id ? '\n<span class="sc-small">Linked observation #' + v.observation_id + '</span>' : '');
+    if (q.kind === 'key_children') return Object.keys(v).map(function (cid) {
+      var c = v[cid], b = [];
+      if (c.progress) b.push('Getting on: ' + esc(c.progress));
+      if (c.worries) b.push('On their mind: ' + esc(c.worries));
+      if (c.support) b.push('Support needed: ' + esc(c.support));
+      return '<strong>' + esc(R.child_names[cid] || 'Key child') + '</strong>\n' + b.join('\n');
+    }).join('\n\n');
+    if (q.kind === 'training') return [(v.theme_ids || []).map(function (i) { return esc(R.theme_titles[i] || ''); }).filter(Boolean).join(', '), v.weekly ? 'More on this month’s weekly CPD' : '', esc(v.text || '')].filter(Boolean).join('\n');
+    if (q.kind === 'cpd_reflection') return (v.theme_id && R.theme_titles[v.theme_id] ? '<span class="sc-small">' + esc(R.theme_titles[v.theme_id]) + '</span>\n' : '') + esc(v.text || '');
+    if (q.kind === 'competencies') return R.competencies.filter(function (c) { return v[c.ckey]; }).map(function (c) { return esc(c.label) + ': <strong>' + v[c.ckey] + '</strong>'; }).join('\n');
+    return '';
+  }
+  function scale(name, val, dis) {
+    var b = '';
+    for (var n = 1; n <= 5; n++) b += '<button type="button" data-rate="' + esc(name) + '" data-n="' + n + '" aria-pressed="' + (val === n) + '" aria-label="' + n + ' out of 5"' + (dis ? ' disabled' : '') + '>' + n + '</button>';
+    return '<div class="sc-scale" role="group">' + b + '</div>';
+  }
+  var ratings = {};
+
+  function drawReview() {
+    var r = R.review, editable = r.status === 'in_review' && R.can_sign_as_manager, dis = editable ? '' : ' disabled';
+    ratings = JSON.parse(JSON.stringify(r.manager_ratings || {}));
+    var h = personHead();
+    if (!R.can_sign_as_manager) h += '<div class="sc-note warn">This is your own record. You can read it, but another manager writes and signs it.</div>';
+    if (r.locked) h += '<div class="sc-note ok"><strong>Signed by both and locked</strong> on ' + fmtDay(r.locked_at) + '. Next chat due by ' + fmtDay(r.next_supervision_date) + '. To change anything now, use Amend: the change is logged with your reason.</div>';
+    else if (r.status === 'awaiting_signatures') h += '<div class="sc-note"><strong>You signed on ' + fmtDay(r.manager_signed_at) + '.</strong> ' + esc(R.staff.name.split(' ')[0]) + ' will be asked to read and sign it when they next open Seed or Nest. Nothing was emailed. If you need to change it before they sign, take it back.</div>';
+
+    h += '<div class="sc-grid"><div>';
+    // their notes
+    h += '<div class="sc-card"><h2>Their notes: ' + esc(r.period_label) + '</h2>';
+    R.months.forEach(function (m) {
+      var n = R.notes.filter(function (x) { return x.month === m.month; })[0];
+      h += '<h3>' + esc(m.label) + ' <span class="sc-pill ' + (n ? (n.status === 'submitted' ? 'ok' : 'warn') : '') + '">' + (n ? NOTE[n.status] : 'not started') + '</span></h3>';
+      if (!n) { h += '<p class="sc-sub">Nothing was written this month.</p>'; return; }
+      var any = false;
+      R.questions.forEach(function (q) { var a = answerHtml(q, (n.answers || {})[q.qkey]); if (!a) return; any = true; h += '<div class="sc-q"><div class="ql">' + esc(q.label) + '</div><div class="qa">' + a + '</div></div>'; });
+      if (!any) h += '<p class="sc-sub">Started, but nothing written yet.</p>';
+    });
+    h += '</div>';
+    // facts
+    var f = R.facts;
+    h += '<div class="sc-card"><h2>Since last time</h2><div class="sc-tiles" style="margin-bottom:8px">'
+      + '<div class="sc-tile" style="cursor:default"><div class="k">Observations written</div><div class="v">' + (f.observations == null ? '–' : f.observations) + '</div></div>'
+      + '<div class="sc-tile" style="cursor:default"><div class="k">Training finished</div><div class="v">' + f.cpd_done.length + '</div></div>'
+      + '<div class="sc-tile" style="cursor:default"><div class="k">Times off sick</div><div class="v">' + (f.sick_spells == null ? '–' : f.sick_spells) + '</div></div>'
+      + '<div class="sc-tile" style="cursor:default"><div class="k">Courses still to do</div><div class="v">' + (f.courses_waiting == null ? '–' : f.courses_waiting) + '</div></div></div>'
+      + (f.cpd_done.length ? '<p class="sc-sub" style="margin:0">' + f.cpd_done.map(function (c) { return esc(c.course) + ' (' + fmtDay(c.completed) + ')'; }).join('; ') + '</p>' : '') + '</div>';
+    h += '</div><div>';
+    // agenda
+    h += '<div class="sc-card"><div class="sc-row" style="justify-content:space-between"><h2 style="margin:0">Five-minute chat</h2>' + (editable ? '<button class="sc-btn" id="sc-agenda">Build again from the notes</button>' : '') + '</div>'
+      + (r.chat_agenda.length ? '<ol class="sc-agenda" style="margin-top:10px" id="sc-agenda-list">' + r.chat_agenda.map(function (a) { return '<li><strong>' + esc(a.title) + '</strong>' + (a.detail ? '<br><span class="sc-small" style="font-size:.84rem">' + esc(a.detail) + '</span>' : '') + '</li>'; }).join('') + '</ol>' : '<p class="sc-sub" style="margin:10px 0 0">No agenda yet.</p>') + '</div>';
+
+    if (r.status === 'in_review') {
+      // carried targets
+      if (R.carried.length) {
+        h += '<div class="sc-card"><h2>Targets from before</h2><p class="sc-sub">Say what became of each one.</p>' + R.carried.map(function (t) {
+          return '<div class="sc-target" data-carried="' + t.id + '"><div class="qa" style="color:var(--c-text)">' + esc(t.target_text) + '</div><div class="sc-small">' + (t.due_date ? 'By ' + fmtDay(t.due_date) : 'No date') + (t.overdue ? ' · late' : '') + '</div>'
+            + '<div class="sc-two" style="margin-top:8px"><select class="sc-field" data-c-outcome aria-label="What became of this target"' + dis + '><option value="">Still going</option><option value="done">Done</option><option value="closed">No longer needed</option></select>'
+            + '<input class="sc-field" data-c-note placeholder="A note (optional)" maxlength="500" value="' + esc(t.progress_notes || '') + '"' + dis + '></div></div>';
+        }).join('') + '</div>';
+      }
+      // ratings
+      var selfLatest = {}; R.notes.forEach(function (n) { var A = n.answers || {}; R.questions.forEach(function (q) { if (q.kind === 'scale' && A[q.qkey]) selfLatest[q.qkey] = A[q.qkey]; }); Object.keys(A.competencies || {}).forEach(function (k) { selfLatest[k] = A.competencies[k]; }); });
+      var rows = R.questions.filter(function (q) { return q.kind === 'scale'; }).map(function (q) { return [q.qkey, q.label]; }).concat(R.competencies.map(function (c) { return [c.ckey, c.label]; }));
+      h += '<div class="sc-card"><h2>Your ratings</h2><p class="sc-sub">The same 1 to 5 scales they used. Their own score is shown beside yours.</p>' + rows.map(function (x) {
+        return '<div class="sc-rate"><div style="font-size:.9rem;color:var(--c-text)">' + esc(x[1]) + '</div><div class="sc-small">Theirs: ' + (selfLatest[x[0]] || '–') + '</div><div>' + scale(x[0], ratings[x[0]] || null, !editable) + '</div></div>';
+      }).join('') + '</div>';
+      // feedback + targets
+      h += '<div class="sc-card"><h2>Your feedback</h2><textarea class="sc-field" id="sc-feedback" maxlength="6000" aria-label="Your feedback"' + dis + '>' + esc(r.manager_feedback) + '</textarea>'
+        + '<h2 style="margin-top:16px">Targets (up to three)</h2><p class="sc-sub">Each one needs a date. A target with a course becomes a course assignment once you have both signed.</p><div id="sc-targets"></div>'
+        + (editable ? '<button class="sc-btn" id="sc-add-target" style="margin-top:10px">Add a target</button>' : '') + '</div>';
+      if (editable) h += '<div class="sc-card"><div class="sc-row"><button class="sc-btn" id="sc-save">Save</button><span class="sc-small" id="sc-saved" aria-live="polite"></span></div>'
+        + '<h2 style="margin-top:16px">Sign after the chat</h2><p class="sc-sub">Signing pins the words above. ' + esc(R.staff.name.split(' ')[0]) + ' is then asked to read and sign the same words. It locks when you have both signed.</p>'
+        + '<div class="sc-two"><input class="sc-field" id="sc-sign-name" placeholder="Type your full name" autocomplete="name" aria-label="Type your full name to sign"><button class="sc-btn primary" id="sc-sign">Save and sign</button></div></div>';
+    } else {
+      h += '<div class="sc-card"><h2>The record</h2><div class="sc-record" id="sc-record">' + (R.record_html || '') + '</div>'
+        + ((R.amendments || []).length ? '<h3>Changes made after it was locked</h3>' + R.amendments.map(function (a) { return '<div class="sc-q"><div class="ql">' + fmtDay(a.amended_at) + ' · ' + esc(a.amended_by_name || 'a manager') + ' · ' + ({ manager_feedback: 'feedback changed', target: 'target changed', note: 'note added' }[a.field] || 'changed') + '</div><div class="qa">' + (a.old_value ? 'Was: ' + esc(a.old_value) + '\n' : '') + (a.new_value ? (a.field === 'note' ? '' : 'Now: ') + esc(a.new_value) + '\n' : '') + 'Why: ' + esc(a.reason) + '</div></div>'; }).join('') : '')
+        + '<div class="sc-row" style="margin-top:12px"><button class="sc-btn" data-review-pdf="' + r.id + '">PDF of this record</button>'
+        + (r.status === 'awaiting_signatures' && !r.staff_signed_at && R.can_sign_as_manager ? '<button class="sc-btn" id="sc-takeback">Take it back to change it</button>' : '')
+        + (r.locked && R.can_sign_as_manager ? '<button class="sc-btn" id="sc-amend">Amend</button>' : '') + '</div></div>';
+    }
+    h += '</div></div>' + pastReviews(r.id);
+    out().innerHTML = h;
+    if (r.status === 'in_review') { tg = (R.targets || []).map(function (t) { return { id: t.id, target_text: t.target_text, due_date: t.due_date || '', course_id: t.course_id || '' }; }); drawTargets(editable); }
+  }
+
+  var tg = [];
+  function drawTargets(editable) {
+    var box = $('sc-targets'); if (!box) return;
+    var dis = editable ? '' : ' disabled';
+    box.innerHTML = tg.length ? tg.map(function (t, i) {
+      return '<div class="sc-target" data-ti="' + i + '"><label class="sc-label" style="margin-top:0" for="sc-t-' + i + '">Target ' + (i + 1) + '</label><input class="sc-field" id="sc-t-' + i + '" data-t="target_text" maxlength="500" value="' + esc(t.target_text) + '"' + dis + '>'
+        + '<div class="sc-two" style="margin-top:8px"><input class="sc-field" type="date" data-t="due_date" aria-label="Date for target ' + (i + 1) + '" value="' + esc(t.due_date) + '"' + dis + '>'
+        + '<select class="sc-field" data-t="course_id" aria-label="Course for target ' + (i + 1) + '"' + dis + '><option value="">No course</option>' + (R.courses || []).map(function (c) { return '<option value="' + c.id + '"' + (String(t.course_id) === String(c.id) ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select></div>'
+        + (editable ? '<button class="sc-btn" data-t-remove="' + i + '" style="margin-top:8px">Take this target off</button>' : '') + '</div>';
+    }).join('') : '<p class="sc-sub" style="margin:0">No targets yet.</p>';
+    var add = $('sc-add-target'); if (add) add.disabled = tg.length >= 3;
+  }
+
+  function collect() {
+    return {
+      manager_ratings: ratings, manager_feedback: $('sc-feedback').value,
+      targets: tg.filter(function (t) { return (t.target_text || '').trim(); }).map(function (t) { return { id: t.id || null, target_text: t.target_text, due_date: t.due_date || null, course_id: t.course_id || null }; }),
+      carried: Array.prototype.map.call(document.querySelectorAll('[data-carried]'), function (el) { return { id: parseInt(el.dataset.carried, 10), outcome: el.querySelector('[data-c-outcome]').value || 'going', progress_notes: el.querySelector('[data-c-note]').value }; }),
+    };
+  }
+  function saveReview() {
+    return Wren.api(API + '/review/' + R.review.id, { method: 'PUT', body: collect() }).then(function (d) {
+      if (!d) return;
+      tg = (d.targets || []).map(function (t) { return { id: t.id, target_text: t.target_text, due_date: t.due_date || '', course_id: t.course_id || '' }; });
+      drawTargets(true);
+      var s = $('sc-saved'); if (s) s.textContent = 'Saved at ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+      return d;
+    });
+  }
+
+  // ═══ questions ═══
+  var KIND = { scale: '1 to 5 scale', text: 'Written answer', practice: 'Example of practice', key_children: 'Key children', training: 'Training wanted', cpd_reflection: 'CPD theme reflection', competencies: 'Self-rating' };
+  function drawQuestions() {
+    var groups = {}; SET.role_groups.forEach(function (g) { groups[g.key] = g.label; });
+    var h = '<p class="sc-sub">These are the questions on the monthly form. Change the words to suit the nursery. A question you turn off stays on notes already written.</p>'
+      + '<div class="sc-card"><h2>The monthly form</h2>' + SET.questions.map(function (q) {
+        return '<div class="sc-q sc-row ' + (q.active ? '' : 'sc-off') + '" style="justify-content:space-between"><div style="flex:1;min-width:200px"><div class="qa" style="font-weight:700">' + esc(q.label) + '</div><div class="sc-small">' + KIND[q.kind] + (q.help ? ' · ' + esc(q.help) : '') + (q.active ? '' : ' · turned off') + '</div></div><button class="sc-btn" data-edit-q="' + q.id + '">Change</button></div>';
+      }).join('') + '<div class="sc-row" style="margin-top:12px"><button class="sc-btn" data-add-q="scale">Add a 1 to 5 question</button><button class="sc-btn" data-add-q="text">Add a written question</button></div></div>'
+      + '<div class="sc-card"><h2>What each role is rated against</h2><p class="sc-sub">Staff rate themselves on these, and you rate them on the same list.</p>' + SET.competencies.map(function (c) {
+        return '<div class="sc-q sc-row ' + (c.active ? '' : 'sc-off') + '" style="justify-content:space-between"><div style="flex:1;min-width:200px"><div class="qa">' + esc(c.label) + '</div><div class="sc-small">' + esc(groups[c.role_group] || c.role_group) + (c.active ? '' : ' · turned off') + '</div></div><button class="sc-btn" data-edit-c="' + c.id + '">Change</button></div>';
+      }).join('') + '<div class="sc-row" style="margin-top:12px"><button class="sc-btn" data-add-c="1">Add one</button></div></div>';
+    out().innerHTML = h;
+  }
+  function editQuestion(q, kind) {
+    var isNew = !q; q = q || { kind: kind, label: '', help: '', low_label: '', high_label: '', active: true };
+    var body = '<label class="sc-label" for="sc-q-label">The question</label><input class="sc-field" id="sc-q-label" maxlength="200" value="' + esc(q.label) + '">'
+      + '<label class="sc-label" for="sc-q-help">A line of help under it (optional)</label><input class="sc-field" id="sc-q-help" maxlength="300" value="' + esc(q.help || '') + '">'
+      + (q.kind === 'scale' || q.kind === 'competencies' ? '<div class="sc-two" style="grid-template-columns:1fr 1fr"><div><label class="sc-label" for="sc-q-low">What 1 means</label><input class="sc-field" id="sc-q-low" maxlength="40" value="' + esc(q.low_label || '') + '"></div><div><label class="sc-label" for="sc-q-high">What 5 means</label><input class="sc-field" id="sc-q-high" maxlength="40" value="' + esc(q.high_label || '') + '"></div></div>' : '')
+      + (isNew ? '' : '<label class="sc-row" style="margin-top:12px;min-height:44px"><input type="checkbox" id="sc-q-active" style="width:22px;height:22px"' + (q.active ? ' checked' : '') + '> <span>On the form</span></label>');
+    Wren.modal(isNew ? 'Add a question' : 'Change this question', body, [{ label: 'Cancel' }, { label: 'Save', class: 'btn-primary', close: false, action: function () {
+      var b = { kind: q.kind, label: $('sc-q-label').value, help: $('sc-q-help').value, low_label: ($('sc-q-low') || {}).value, high_label: ($('sc-q-high') || {}).value, active: isNew ? true : $('sc-q-active').checked };
+      return Wren.api(API + '/questions' + (isNew ? '' : '/' + q.id), { method: isNew ? 'POST' : 'PUT', body: b }).then(function () { closeModal(); toast('Saved', 'success'); show('questions'); });
+    } }]);
+  }
+  function editCompetency(c) {
+    var isNew = !c; c = c || { label: '', role_group: 'all', active: true };
+    var body = '<label class="sc-label" for="sc-c-label">What they are rated on</label><input class="sc-field" id="sc-c-label" maxlength="200" value="' + esc(c.label) + '">'
+      + (isNew ? '<label class="sc-label" for="sc-c-group">Who it is for</label><select class="sc-field" id="sc-c-group">' + SET.role_groups.map(function (g) { return '<option value="' + g.key + '">' + esc(g.label) + '</option>'; }).join('') + '</select>'
+        : '<label class="sc-row" style="margin-top:12px;min-height:44px"><input type="checkbox" id="sc-c-active" style="width:22px;height:22px"' + (c.active ? ' checked' : '') + '> <span>In use</span></label>');
+    Wren.modal(isNew ? 'Add something to rate' : 'Change this', body, [{ label: 'Cancel' }, { label: 'Save', class: 'btn-primary', close: false, action: function () {
+      var b = { label: $('sc-c-label').value, role_group: ($('sc-c-group') || {}).value, active: isNew ? true : $('sc-c-active').checked };
+      return Wren.api(API + '/competencies' + (isNew ? '' : '/' + c.id), { method: isNew ? 'POST' : 'PUT', body: b }).then(function () { closeModal(); toast('Saved', 'success'); show('questions'); });
+    } }]);
+  }
+
+  // ═══ settings ═══
+  function drawSettings() {
+    var h = '<div class="sc-card"><h2>How often the chat happens</h2><p class="sc-sub">Staff write notes every month either way. This sets how often you sit down and sign them off. The cycle began in ' + esc(SET.cycle_start_label) + '.</p>'
+      + '<div class="sc-row" role="radiogroup" aria-label="How often the chat happens">'
+      + [1, 2].map(function (n) { return '<button class="sc-tab" role="radio" data-every="' + n + '" aria-checked="' + (SET.every_months === n) + '" aria-selected="' + (SET.every_months === n) + '">' + (n === 1 ? 'Every month' : 'Every two months') + '</button>'; }).join('') + '</div></div>'
+      + '<div class="sc-card"><h2>A different rhythm for one person</h2><p class="sc-sub">For example, monthly for somebody new or an apprentice.</p><div class="sc-scroll"><table class="sc"><thead><tr><th>Person</th><th>Role</th><th>Chat</th></tr></thead><tbody>'
+      + SET.staff.map(function (s) {
+        return '<tr><td>' + esc(s.name) + '</td><td class="sc-small">' + esc(role(s.role)) + '</td><td><select class="sc-field" style="min-width:210px" data-override="' + s.staff_id + '" aria-label="How often for ' + esc(s.name) + '"><option value="">Same as the nursery</option><option value="1"' + (s.override === 1 ? ' selected' : '') + '>Every month</option><option value="2"' + (s.override === 2 ? ' selected' : '') + '>Every two months</option></select></td></tr>';
+      }).join('') + '</tbody></table></div></div>';
+    out().innerHTML = h;
+  }
+
+  // ═══ clicks ═══
+  document.addEventListener('click', function (e) {
+    var t = e.target, b;
+    if ((b = t.closest('[data-filter]'))) { filter = filter === b.dataset.filter ? null : b.dataset.filter; return drawDue(); }
+    if ((b = t.closest('[data-person]'))) return openPerson(parseInt(b.dataset.person, 10));
+    if (t.closest('[data-back]')) return show('due');
+    if ((b = t.closest('[data-review]'))) return openReview(parseInt(b.dataset.review, 10));
+    if ((b = t.closest('[data-review-pdf]'))) return Wren.download(API + '/review/' + b.dataset.reviewPdf + '/record.pdf', 'supervision-' + b.dataset.reviewPdf + '.pdf').catch(function (x) { err(x, 'The PDF could not be made.'); });
+    if ((b = t.closest('[data-person-pdf]'))) return Wren.download(API + '/person/' + b.dataset.personPdf + '/record.pdf', 'supervision-record.pdf').catch(function (x) { err(x, 'The PDF could not be made.'); });
+    if (t.closest('#sc-start')) {
+      t.closest('#sc-start').disabled = true;
+      return Wren.api(API + '/person/' + P.staff.id + '/review', { method: 'POST', body: {} }).then(function (d) { if (d) return openReview(d.review_id); }).catch(function (x) { err(x); drawPerson(); });
+    }
+    if ((b = t.closest('[data-rate]')) && !b.disabled) {
+      var n = parseInt(b.dataset.n, 10), k = b.dataset.rate;
+      if (ratings[k] === n) delete ratings[k]; else ratings[k] = n;
+      b.parentNode.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', String(parseInt(x.dataset.n, 10) === ratings[k])); });
+      return;
+    }
+    if (t.closest('#sc-add-target')) { if (tg.length < 3) { tg.push({ target_text: '', due_date: '', course_id: '' }); drawTargets(true); var last = $('sc-t-' + (tg.length - 1)); if (last) last.focus(); } return; }
+    if ((b = t.closest('[data-t-remove]'))) { tg.splice(parseInt(b.dataset.tRemove, 10), 1); return drawTargets(true); }
+    if (t.closest('#sc-save')) return saveReview().then(function (d) { if (d) toast('Saved', 'success'); }).catch(function (x) { err(x); });
+    if (t.closest('#sc-agenda')) return saveReview().then(function () { return Wren.api(API + '/review/' + R.review.id + '/agenda', { method: 'POST', body: {} }); }).then(function () { toast('Agenda built again', 'success'); return openReview(R.review.id); }).catch(function (x) { err(x); });
+    if (t.closest('#sc-sign')) {
+      var name = ($('sc-sign-name').value || '').trim();
+      if (name.length < 2) return toast('Type your full name to sign.', 'error');
+      var btn = t.closest('#sc-sign'); btn.disabled = true;
+      return saveReview().then(function () { return Wren.api(API + '/review/' + R.review.id + '/sign-manager', { method: 'POST', body: { signature_name: name } }); })
+        .then(function (d) { if (!d) return; toast('Signed. They will be asked to sign when they next open Seed or Nest.', 'success'); return openReview(R.review.id); })
+        .catch(function (x) { btn.disabled = false; err(x); });
+    }
+    if (t.closest('#sc-takeback')) {
+      return Wren.modal('Take it back?', '<p style="margin:0;line-height:1.5">Your signature comes off and the record opens for changes. They are no longer asked to sign until you sign again.</p>', [{ label: 'Cancel' }, { label: 'Take it back', class: 'btn-primary', close: false, action: function () {
+        return Wren.api(API + '/review/' + R.review.id + '/take-back', { method: 'POST', body: {} }).then(function () { closeModal(); toast('Taken back. You can change it now.', 'success'); return openReview(R.review.id); });
+      } }]);
+    }
+    if (t.closest('#sc-amend')) return amend();
+    if ((b = t.closest('[data-edit-q]'))) return editQuestion(SET.questions.filter(function (q) { return String(q.id) === b.dataset.editQ; })[0]);
+    if ((b = t.closest('[data-add-q]'))) return editQuestion(null, b.dataset.addQ);
+    if ((b = t.closest('[data-edit-c]'))) return editCompetency(SET.competencies.filter(function (c) { return String(c.id) === b.dataset.editC; })[0]);
+    if (t.closest('[data-add-c]')) return editCompetency(null);
+    if ((b = t.closest('[data-every]'))) {
+      return Wren.api(API + '/settings', { method: 'PUT', body: { every_months: parseInt(b.dataset.every, 10) } }).then(function () { toast('Saved', 'success'); show('settings'); }).catch(function (x) { err(x); });
+    }
+  });
+  document.addEventListener('input', function (e) {
+    var t = e.target, box = t.closest && t.closest('[data-ti]');
+    if (box && t.dataset.t) tg[parseInt(box.dataset.ti, 10)][t.dataset.t] = t.value;
+  });
+  document.addEventListener('change', function (e) {
+    var t = e.target, box = t.closest && t.closest('[data-ti]');
+    if (box && t.dataset.t) { tg[parseInt(box.dataset.ti, 10)][t.dataset.t] = t.value; return; }
+    if (t.dataset && t.dataset.override) {
+      Wren.api(API + '/settings', { method: 'PUT', body: { override: { staff_id: parseInt(t.dataset.override, 10), every_months: t.value ? parseInt(t.value, 10) : null } } }).then(function () { toast('Saved', 'success'); }).catch(function (x) { err(x); });
+    }
+  });
+
+  function amend() {
+    var body = '<p class="sc-sub">The record is locked. A change is added beside it with your name, the date and your reason. The signed words do not change.</p>'
+      + '<label class="sc-label" for="sc-am-field">What to change</label><select class="sc-field" id="sc-am-field"><option value="note">Add a note</option><option value="manager_feedback">My feedback</option>' + (R.targets || []).map(function (t) { return '<option value="target:' + t.id + '">Target: ' + esc(t.target_text.slice(0, 50)) + '</option>'; }).join('') + '</select>'
+      + '<label class="sc-label" for="sc-am-value">The new words</label><textarea class="sc-field" id="sc-am-value" maxlength="2000"></textarea>'
+      + '<div id="sc-am-due-wrap" hidden><label class="sc-label" for="sc-am-due">New date (optional)</label><input class="sc-field" type="date" id="sc-am-due"></div>'
+      + '<label class="sc-label" for="sc-am-reason">Why</label><input class="sc-field" id="sc-am-reason" maxlength="500">';
+    Wren.modal('Amend this record', body, [{ label: 'Cancel' }, { label: 'Add the change', class: 'btn-primary', close: false, action: function () {
+      var f = $('sc-am-field').value, b = { reason: $('sc-am-reason').value, new_value: $('sc-am-value').value };
+      if (f.indexOf('target:') === 0) { b.field = 'target'; b.target_id = parseInt(f.slice(7), 10); b.due_date = $('sc-am-due').value || null; } else b.field = f;
+      return Wren.api(API + '/review/' + R.review.id + '/amend', { method: 'POST', body: b }).then(function () { closeModal(); toast('Change added and logged', 'success'); return openReview(R.review.id); });
+    } }]);
+    $('sc-am-field').addEventListener('change', function () { $('sc-am-due-wrap').hidden = this.value.indexOf('target:') !== 0; });
+  }
+})();
+</script>
+</body>
+</html>

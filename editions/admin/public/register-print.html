@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Print registers — Wren Admin</title>
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script>
+<link rel="stylesheet" href="/css/wren-shell-v2.css?v=20260715ux">
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js?v=20260922-download" defer></script>
+</head>
+<body>
+<div id="rp" class="rp">
+  <h1 class="rp-h">🖨 Registers &amp; attendance lists</h1>
+  <p class="rp-sub">Printable lists from the booking patterns. Closed days (bank holidays, closures) print greyed out.</p>
+
+  <section class="rp-card">
+    <h2>Weekly register (Mon–Fri, with signature boxes)</h2>
+    <div class="rp-row">
+      <label>Week starting <input type="date" id="rp-wk"></label>
+      <label>Room <select id="rp-room-w"><option value="">All rooms</option></select></label>
+      <button type="button" class="rp-btn" id="rp-wk-pdf">Print weekly register</button>
+    </div>
+  </section>
+
+  <section class="rp-card">
+    <h2>Attendance list for a date range (e.g. the Christmas holidays)</h2>
+    <p class="rp-hint">Who is booked, who has told us they are away, and the totals each day, for every room.</p>
+    <div class="rp-row">
+      <label>From <input type="date" id="rp-from"></label>
+      <label>To <input type="date" id="rp-to"></label>
+      <label>Room <select id="rp-room-r"><option value="">All rooms</option></select></label>
+      <button type="button" class="rp-btn" id="rp-show">Show list</button>
+      <button type="button" class="rp-btn rp-primary" id="rp-range-pdf">Print as PDF</button>
+      <button type="button" class="rp-btn" id="rp-browser-print">Print this page</button>
+    </div>
+    <div id="rp-out" aria-live="polite"></div>
+  </section>
+</div>
+<style>
+  .rp { max-width: 1100px; margin: 0 auto; padding: 12px 12px 90px; color: var(--c-text); }
+  .rp-h { font-size: 1.15rem; margin: 6px 0 2px; }
+  .rp-sub, .rp-hint { color: var(--c-muted); font-size: .82rem; margin: 2px 0 10px; }
+  .rp-card { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 12px; padding: 12px; margin-bottom: 14px; }
+  .rp-card h2 { font-size: .95rem; margin: 0 0 8px; }
+  .rp-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+  .rp-row label { display: block; font-size: .72rem; color: var(--c-muted); }
+  .rp-row input, .rp-row select { display: block; margin-top: 3px; min-height: 40px; padding: 6px 9px; border-radius: 8px;
+    border: 1px solid var(--c-border-strong); background: var(--c-surface-solid); color: var(--c-text); font: inherit; font-size: .88rem; }
+  .rp-btn { min-height: 40px; padding: 6px 14px; border-radius: 10px; border: 1px solid var(--c-border-strong); background: var(--c-surface-2);
+    color: var(--c-text); font: inherit; font-weight: 700; font-size: .84rem; cursor: pointer; }
+  .rp-btn.rp-primary { background: var(--c-blue); border-color: var(--c-blue); color: var(--c-on-blue); }
+  .rp-btn:disabled { opacity: .6; cursor: default; }
+  .rp-scroll { overflow-x: auto; border: 1px solid var(--c-border); border-radius: 8px; margin: 6px 0 14px; }
+  table.rp-t { border-collapse: collapse; font-size: .74rem; width: 100%; }
+  table.rp-t th, table.rp-t td { border: 1px solid var(--c-border); padding: 3px 5px; text-align: center; white-space: nowrap; }
+  table.rp-t th:first-child, table.rp-t td:first-child { text-align: left; }
+  table.rp-t thead th { background: var(--c-surface-2); }
+  td.rp-b { font-weight: 700; color: var(--c-ok); }
+  td.rp-h, td.rp-s, td.rp-a { color: var(--c-warn); }
+  td.rp-x { background: color-mix(in srgb, var(--c-muted) 18%, transparent); }
+  tr.rp-tot td { font-weight: 700; background: var(--c-surface-2); }
+  .rp-err { color: var(--c-danger); font-size: .84rem; }
+  @media print {
+    #wren-app-topbar, #wren-app-bottomnav, .wren-shell-nav, nav, .rp-row, .rp-sub, .rp-hint, .rp-h, #rp-wk-card { display: none !important; }
+    .rp-card { border: none; padding: 0; }
+    .rp-card:first-of-type { display: none !important; }
+    table.rp-t { font-size: 9px; }
+    @page { size: A4 landscape; margin: 10mm; }
+  }
+</style>
+<script>
+(function () {
+  function $(id) { return document.getElementById(id); }
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function ymd(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+  function mondayOf(d) { var x = new Date(d); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+  function pdf(url, btn) {
+    var label = btn.textContent; btn.disabled = true; btn.textContent = 'Preparing…';
+    return fetch(url, { headers: Wren.authHeaders() }).then(function (r) {
+      if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || ('HTTP ' + r.status)); });
+      return r.blob();
+    }).then(function (blob) {
+      var u = URL.createObjectURL(blob);
+      var w = window.open(u, '_blank');
+      if (!w) { var a = document.createElement('a'); a.href = u; a.download = 'register.pdf'; document.body.appendChild(a); a.click(); a.remove(); }
+      setTimeout(function () { URL.revokeObjectURL(u); }, 60000);
+    }).catch(function (e) { (Wren.toast || alert)('Could not build it: ' + e.message); })
+      .then(function () { btn.disabled = false; btn.textContent = label; });
+  }
+  var MARK = { booked: ['B', 'rp-b'], holiday: ['H', 'rp-h'], sick: ['S', 's'], absent: ['A', 'a'], closed: ['', 'rp-x'] };
+  function dayHead(d) { var x = new Date(d + 'T12:00:00'); return x.toLocaleDateString('en-GB', { weekday: 'short' }) + '<br>' + pad(x.getDate()) + '/' + pad(x.getMonth() + 1); }
+  function render(data) {
+    $('rp-out').innerHTML = (data.rooms || []).map(function (room) {
+      var head = '<tr><th>' + esc(room.room) + '</th>' + data.dates.map(function (d) { return '<th>' + dayHead(d) + '</th>'; }).join('') + '</tr>';
+      var rows = room.children.map(function (c) {
+        return '<tr><td>' + esc(c.display_name) + '</td>' + data.dates.map(function (d) {
+          var v = c.days[d], m = MARK[v] || ['', ''];
+          var cls = v === 'sick' ? 'rp-s' : v === 'absent' ? 'rp-a' : m[1];
+          return '<td class="' + cls + '" title="' + esc(v || '') + '">' + m[0] + '</td>';
+        }).join('') + '</tr>';
+      }).join('') || '<tr><td colspan="' + (data.dates.length + 1) + '">No children booked in this period.</td></tr>';
+      function tot(label, f) { return '<tr class="rp-tot"><td>' + label + '</td>' + data.dates.map(function (d) { var t = room.totals[d]; return '<td>' + (t.closed ? '–' : f(t)) + '</td>'; }).join('') + '</tr>'; }
+      return '<div class="rp-scroll"><table class="rp-t"><thead>' + head + '</thead><tbody>' + rows
+        + tot('Coming in', function (t) { return t.booked; }) + tot('Away (told us)', function (t) { return t.away; }) + tot('Booked in all', function (t) { return t.on_list; })
+        + '</tbody></table></div>';
+    }).join('') + '<p class="rp-hint">B booked · H holiday · S sick · A absence reported · grey = closed</p>';
+  }
+  function show() {
+    var q = 'from=' + $('rp-from').value + '&to=' + $('rp-to').value + ($('rp-room-r').value ? '&room_id=' + $('rp-room-r').value : '');
+    $('rp-out').innerHTML = 'Loading…';
+    return Wren.api('/api/register/range?' + q).then(render).catch(function (e) { $('rp-out').innerHTML = '<div class="rp-err">' + esc((e && (e.error || e.message)) || 'Could not load') + '</div>'; });
+  }
+  document.addEventListener('wren:ready', function () {
+    var mon = mondayOf(new Date()); if (new Date().getDay() === 6 || new Date().getDay() === 0) mon.setDate(mon.getDate() + 7);
+    $('rp-wk').value = ymd(mon);
+    var y = new Date().getFullYear(), now = new Date();
+    // Default range: the next Christmas fortnight (Mon after the 18th → two weeks), else the next two weeks.
+    var from = new Date(now); from.setDate(from.getDate() + ((8 - from.getDay()) % 7 || 7));
+    var to = new Date(from); to.setDate(to.getDate() + 11);
+    $('rp-from').value = ymd(from); $('rp-to').value = ymd(to);
+    Wren.api('/api/admin/rooms').then(function (rs) {
+      var o = (rs || []).map(function (r) { return '<option value="' + r.id + '">' + esc(r.name) + '</option>'; }).join('');
+      $('rp-room-w').insertAdjacentHTML('beforeend', o); $('rp-room-r').insertAdjacentHTML('beforeend', o);
+    }).catch(function () {});
+    $('rp-wk-pdf').onclick = function () { pdf('/api/register/pdf?week_start=' + $('rp-wk').value + ($('rp-room-w').value ? '&room_id=' + $('rp-room-w').value : ''), this); };
+    $('rp-show').onclick = show;
+    $('rp-range-pdf').onclick = function () { pdf('/api/register/range/pdf?from=' + $('rp-from').value + '&to=' + $('rp-to').value + ($('rp-room-r').value ? '&room_id=' + $('rp-room-r').value : ''), this); };
+    $('rp-browser-print').onclick = function () { show().then(function () { window.print(); }); };
+  });
+})();
+</script>
+
+</body>
+</html>

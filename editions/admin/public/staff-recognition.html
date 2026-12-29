@@ -1,0 +1,98 @@
+<!DOCTYPE html><html lang="en"><head>
+<meta charset="utf-8"><!-- b685 (2026-12-01) — this page now lives in Feedback → Thank-yous (/roost/feedback.html#tab=thanks).
+     Opened on its own (an old link or bookmark) it goes there, keeping its query and #hash;
+     the tab loads it with ?embed=1 and it runs unchanged. Last standalone version: this file's .bak-b685-20261201 copy. -->
+<script data-b685-guard>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1'){var s=location.search.replace(/^\?/,'');location.replace("/roost/feedback.html"+(s?'?'+s:'')+"#tab=thanks"+(location.hash.length>1?'&h='+encodeURIComponent(location.hash.slice(1)):''));}}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Recognition · Wren</title>
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script><link rel="stylesheet" href="/css/wren-shell-v2.css">
+<style>
+ .rc-wrap{padding:18px;max-width:900px;margin:0 auto;color:var(--c-text)}
+ h1{font-size:1.3rem;margin:0 0 4px}.sub{color:var(--c-muted);font-size:.85rem;margin-bottom:14px;line-height:1.5}
+ .rc-tabs{display:flex;gap:8px;margin-bottom:14px}
+ .rc-tab{padding:7px 14px;border-radius:999px;border:1px solid var(--c-border);background:transparent;color:var(--c-text);cursor:pointer;font-size:.82rem}
+ .rc-tab.on{background:var(--c-blue);border-color:var(--c-blue);color:var(--c-on-blue);font-weight:700}
+ .rc-card{background:var(--c-surface-solid);border:1px solid color-mix(in srgb,var(--c-text) 10%,transparent);border-radius:12px;padding:14px 16px;margin-bottom:10px}
+ .rc-meta{color:var(--c-muted);font-size:.78rem;margin-bottom:6px}
+ .rc-body{white-space:pre-wrap;font-size:.9rem;background:color-mix(in srgb,var(--c-text) 3%,transparent);border-radius:8px;padding:10px;margin-bottom:10px}
+ .rc-actions{display:flex;gap:8px}
+ .rc-btn{padding:7px 14px;border-radius:8px;border:1px solid var(--c-border);background:transparent;color:var(--c-text);cursor:pointer;font-size:.82rem}
+ .rc-btn.release{background:color-mix(in srgb,var(--c-ok) 18%,transparent);color:color-mix(in srgb,var(--c-ok) 72%,var(--c-text));border-color:color-mix(in srgb,var(--c-ok) 40%,transparent)}
+ .rc-btn.decline{background:color-mix(in srgb,var(--c-danger) 18%,transparent);color:color-mix(in srgb,var(--c-danger) 72%,var(--c-text));border-color:color-mix(in srgb,var(--c-danger) 40%,transparent)}
+ .rc-empty{color:var(--c-muted);padding:20px 0}
+ .rc-count-row{display:flex;justify-content:space-between;border-bottom:1px solid color-mix(in srgb,var(--c-text) 8%,transparent);padding:8px 0;font-size:.9rem}
+ .rc-badge{background:color-mix(in srgb,var(--c-blue) 20%,transparent);color:color-mix(in srgb,var(--c-blue) 72%,var(--c-text));border-radius:999px;padding:1px 10px;font-size:.8rem;font-weight:700}
+</style>
+<script src="/js/wren-core.js"></script>
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js"></script>
+</head><body data-portal="admin">
+<div class="rc-wrap">
+  <h1>💚 Recognition</h1>
+  <div class="sub">Parents saying thank you to a member of the team. Nothing here pays anyone — see wren-docs/analysis/2026-09-24-staff-recognition-and-bonuses.md before that is ever considered.</div>
+  <div class="rc-tabs">
+    <button class="rc-tab on" data-t="inbox">Awaiting review</button>
+    <button class="rc-tab" data-t="counts">By staff member</button>
+  </div>
+  <div id="rc-body">Loading…</div>
+</div>
+<script>
+(function(){
+  'use strict';
+  const esc = s => { const d=document.createElement('div'); d.textContent=s==null?'':String(s); return d.innerHTML; };
+  let tab = 'inbox';
+
+  async function loadInbox(){
+    const el = document.getElementById('rc-body');
+    el.innerHTML = 'Loading…';
+    try {
+      const d = await Wren.api('/api/staff-recognition/inbox');
+      const items = d.items || [];
+      if (!items.length) { el.innerHTML = '<div class="rc-empty">Nothing waiting for review.</div>'; return; }
+      el.innerHTML = items.map(r => `
+        <div class="rc-card" data-id="${r.id}">
+          <div class="rc-meta">To <strong>${esc(r.staff_name)}</strong>${r.child_name ? ' · from ' + esc(r.child_name) + "'s family" : ''} · ${new Date(r.created_at).toLocaleString('en-GB')}</div>
+          <div class="rc-body">${esc(r.body)}</div>
+          <div class="rc-actions">
+            <button class="rc-btn release" data-set="released">Release to them</button>
+            <button class="rc-btn decline" data-set="declined">Decline</button>
+          </div>
+        </div>`).join('');
+    } catch(e) { el.innerHTML = '<div class="rc-empty">Could not load the review queue.</div>'; }
+  }
+
+  async function loadCounts(){
+    const el = document.getElementById('rc-body');
+    el.innerHTML = 'Loading…';
+    try {
+      const staffList = await Wren.api('/api/staff-recognition/staff-list');
+      const rows = await Promise.all((staffList.staff||[]).map(async s => {
+        try { const d = await Wren.api('/api/staff-recognition/staff/' + s.id); return { name: s.first_name + (s.last_initial ? ' ' + s.last_initial + '.' : ''), count: d.count }; }
+        catch { return { name: s.first_name, count: 0 }; }
+      }));
+      rows.sort((a,b) => b.count - a.count);
+      const withAny = rows.filter(r => r.count > 0);
+      if (!withAny.length) { el.innerHTML = '<div class="rc-empty">No released recognitions yet.</div>'; return; }
+      el.innerHTML = withAny.map(r => `<div class="rc-count-row"><span>${esc(r.name)}</span><span class="rc-badge">${r.count}</span></div>`).join('');
+    } catch(e) { el.innerHTML = '<div class="rc-empty">Could not load counts.</div>'; }
+  }
+
+  document.addEventListener('wren:ready', function(){
+    document.querySelector('.rc-tabs').addEventListener('click', e => {
+      const b = e.target.closest('.rc-tab'); if (!b) return;
+      tab = b.dataset.t;
+      document.querySelectorAll('.rc-tab').forEach(x => x.classList.toggle('on', x === b));
+      tab === 'inbox' ? loadInbox() : loadCounts();
+    });
+    document.getElementById('rc-body').addEventListener('click', async e => {
+      const b = e.target.closest('.rc-btn'); if (!b) return;
+      const card = b.closest('.rc-card');
+      try { await Wren.api('/api/staff-recognition/inbox/' + card.dataset.id + '/status', { method:'PUT', body:{ status: b.dataset.set } }); Wren.toast('Updated','success'); loadInbox(); }
+      catch(x){ Wren.toast('Could not update','error'); }
+    });
+    loadInbox();
+  });
+})();
+</script>
+</body></html>

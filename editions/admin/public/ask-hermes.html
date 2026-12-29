@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Ask Hermes · Roost</title>
+  <link rel="stylesheet" href="/css/wren.css">
+  <!-- b351 — the appearance engine, synchronous so a saved palette is on the page before first paint -->
+  <script src="/js/wren-theme.js?v=b351"></script>
+  <link rel="stylesheet" href="/css/wren-shell-v2.css">
+  <style>
+    /* b775 — Ask Hermes. Tokens only (var(--c-*)); phone first. */
+    .ah-wrap { max-width: 860px; margin: 0 auto; padding: 16px 14px 28px; }
+    .ah-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
+    .ah-head h1 { font-size: 20px; margin: 0; }
+    .ah-sub { font-size: 13px; color: var(--c-muted); margin: 0 0 14px; max-width: 64ch; }
+    .ah-state { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--c-border); color: var(--c-muted); }
+    .ah-state.ok { color: var(--c-ok); border-color: var(--c-ok); background: var(--c-ok-soft); }
+    .ah-state.bad { color: var(--c-warn); border-color: var(--c-warn); background: var(--c-warn-soft); }
+    .ah-log { display: flex; flex-direction: column; gap: 10px; min-height: 120px; margin-bottom: 14px; }
+    .ah-msg { border: 1px solid var(--c-border); border-radius: 12px; padding: 10px 14px; background: var(--c-surface); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+    .ah-msg.me { align-self: flex-end; background: color-mix(in srgb, var(--c-blue) 14%, transparent); border-color: var(--c-border-strong); max-width: 92%; }
+    .ah-msg.hermes { align-self: flex-start; max-width: 100%; }
+    .ah-msg.err { border-color: var(--c-warn); background: var(--c-warn-soft); color: var(--c-text); }
+    .ah-who { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--c-muted); margin-bottom: 3px; }
+    .ah-form { display: flex; flex-direction: column; gap: 8px; position: sticky; bottom: 0; padding: 10px 0 4px; background: var(--c-bg); }
+    .ah-form textarea { width: 100%; min-height: 76px; resize: vertical; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--c-border-strong); background: var(--c-surface); color: var(--c-text); font: inherit; box-sizing: border-box; }
+    .ah-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .ah-btn { min-height: 44px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--c-border-strong); background: var(--c-surface-2); color: var(--c-text); font: inherit; font-weight: 600; cursor: pointer; transition: background .2s ease; }
+    .ah-btn.primary { background: var(--c-blue); color: var(--c-on-blue); border-color: var(--c-blue); }
+    .ah-btn:disabled { opacity: .55; cursor: wait; }
+    .ah-hint { font-size: 12px; color: var(--c-muted); }
+    .ah-empty { color: var(--c-muted); font-size: 13px; padding: 18px 4px; }
+    .ah-ideas { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+    .ah-idea { font-size: 12.5px; padding: 6px 12px; min-height: 36px; border-radius: 999px; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text); cursor: pointer; }
+  </style>
+</head>
+<body data-portal="admin">
+<div class="ah-wrap">
+  <div class="ah-head"><h1>Ask Hermes</h1><span class="ah-state" id="ah-state">checking…</span></div>
+  <p class="ah-sub">Ask in your own words. Hermes searches our policies, documents, Drive, emails and past chats, and asks its bots for live numbers. Live numbers come with ids, not names. It can’t send, pay or change records.</p>
+  <div class="ah-log" id="ah-log" aria-live="polite"><div class="ah-empty" id="ah-empty">Nothing asked yet. Try one of these:
+    <div class="ah-ideas" id="ah-ideas"></div></div></div>
+  <form class="ah-form" id="ah-form" autocomplete="off">
+    <label for="ah-q" class="ah-hint">Your question</label>
+    <textarea id="ah-q" maxlength="4000" placeholder="e.g. Who is off this week, and does any room go under ratio?"></textarea>
+    <div class="ah-row">
+      <button class="ah-btn primary" type="submit" id="ah-send">Ask</button>
+      <button class="ah-btn" type="button" id="ah-new">New conversation</button>
+      <span class="ah-hint" id="ah-note">A question that needs live numbers can take a few minutes.</span>
+    </div>
+  </form>
+</div>
+<script src="/js/wren-core.js"></script>
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js"></script>
+<script>
+(function () {
+  'use strict';
+  var IDEAS = ['What matters today?', 'Which invoices are overdue, and how much?', 'What does our sickness policy say about coming back?', 'When does the funding portal close?', 'Who starts in January, by room?'];
+  var log, form, q, send, state, busy = false;
+  function $(id) { return document.getElementById(id); }
+  function add(kind, who, text) {
+    var e = $('ah-empty'); if (e) e.remove();
+    var d = document.createElement('div'); d.className = 'ah-msg ' + kind;
+    var w = document.createElement('span'); w.className = 'ah-who'; w.textContent = who;
+    var t = document.createElement('div'); t.textContent = text;
+    d.appendChild(w); d.appendChild(t); log.appendChild(d); d.scrollIntoView({ block: 'nearest' }); return d;
+  }
+  function setBusy(b) { busy = b; send.disabled = b; send.textContent = b ? 'Thinking…' : 'Ask'; }
+  async function status() {
+    try {
+      var s = await Wren.api('/api/ask-hermes/status');
+      if (!s.configured) { state.textContent = 'not switched on yet'; state.className = 'ah-state bad'; }
+      else if (!s.reachable) { state.textContent = 'not answering'; state.className = 'ah-state bad'; }
+      else { state.textContent = 'connected'; state.className = 'ah-state ok'; }
+    } catch (e) { state.textContent = 'the owner only'; state.className = 'ah-state bad'; }
+  }
+  async function ask(text) {
+    if (busy || !text.trim()) return;
+    add('me', 'You', text.trim()); q.value = ''; setBusy(true);
+    var thinking = add('hermes', 'Hermes', 'Reading the system…');
+    try {
+      var r = await Wren.api('/api/ask-hermes', { method: 'POST', body: { message: text.trim() } });
+      var job = r.job, misses = 0;
+      for (;;) {
+        await new Promise(function (ok) { setTimeout(ok, 3000); });
+        try { r = await Wren.api('/api/ask-hermes/answer/' + encodeURIComponent(job)); misses = 0; }
+        catch (e) { if (e && e.status === 404 || ++misses > 5) throw e; continue; }
+        if (r.done) break;
+        thinking.lastChild.textContent = r.seconds < 25 ? 'Looking it up…' : 'Still looking (' + r.seconds + ' seconds)…';
+      }
+      if (r.error) throw { body: r };
+      thinking.lastChild.textContent = r.answer || '(no answer)';
+    } catch (e) {
+      thinking.classList.add('err');
+      thinking.lastChild.textContent = (e && e.body && e.body.message) || (e && e.message) || 'Hermes did not answer. Try again in a minute.';
+    }
+    setBusy(false); thinking.scrollIntoView({ block: 'nearest' });
+  }
+  function start() {
+    log = $('ah-log'); form = $('ah-form'); q = $('ah-q'); send = $('ah-send'); state = $('ah-state');
+    var ideas = $('ah-ideas');
+    IDEAS.forEach(function (t) { var b = document.createElement('button'); b.type = 'button'; b.className = 'ah-idea'; b.textContent = t; b.dataset.idea = t; ideas.appendChild(b); });
+    ideas.addEventListener('click', function (e) { var b = e.target.closest('[data-idea]'); if (b) ask(b.dataset.idea); });
+    form.addEventListener('submit', function (e) { e.preventDefault(); ask(q.value); });
+    q.addEventListener('keydown', function (e) { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ask(q.value); } });
+    $('ah-new').addEventListener('click', async function () {
+      try { await Wren.api('/api/ask-hermes/new', { method: 'POST', body: {} }); log.textContent = ''; add('hermes', 'Hermes', 'New conversation started. What would you like to know?'); }
+      catch (e) { add('hermes err', 'Hermes', 'Could not start a new conversation.'); }
+    });
+    status();
+  }
+  document.addEventListener('wren:ready', start);
+})();
+</script>
+</body>
+</html>

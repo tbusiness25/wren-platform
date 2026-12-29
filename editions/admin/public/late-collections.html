@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- 26 Dec 2026 (task 771): children collected after closing time. A view of Families → Absences (/roost/families.html#tab=absences/late).
+     The tablets write them down (public/js/late-collection.js); this is the office's list, and the two switches. /api/attendance/late -->
+<script data-b685-guard>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1'){var s=location.search.replace(/^\?/,'');location.replace("/roost/families.html"+(s?'?'+s:'')+"#tab=absences/late"+(location.hash.length>1?'&h='+encodeURIComponent(location.hash.slice(1)):''));}}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="wren-edition" content="admin">
+<title>Late collections — Wren Admin</title>
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script>
+<link rel="stylesheet" href="/css/wren-shell-v2.css">
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js" defer></script>
+<style>
+.lc{max-width:888px;padding:4px 14px 24px;color:var(--c-text)}
+.lc p{color:var(--c-muted);font-size:.9rem;line-height:1.6;margin:0 0 14px}
+.lc-box,.lc-row{background:var(--c-surface);border:1px solid var(--c-border);border-radius:12px;padding:12px 15px;margin-bottom:10px}
+.lc-sw{display:flex;gap:12px;align-items:center;min-height:44px;cursor:pointer;font-size:.92rem}
+.lc-sw input{width:22px;height:22px;flex:none;accent-color:var(--c-blue)}
+.lc-sw small{display:block;color:var(--c-muted);font-size:.8rem;margin-top:2px}
+.lc h2{font-size:1rem;margin:20px 0 8px;font-family:inherit}
+.lc-top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-weight:700}
+.lc-sub{color:var(--c-muted);font-size:.85rem;line-height:1.55;margin-top:3px;overflow-wrap:anywhere}
+.lc-act{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.lc-act button{min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--c-border);background:var(--c-bg);color:var(--c-text);font:inherit;font-size:.86rem;font-weight:600;cursor:pointer}
+.lc-act button[aria-pressed=true]{background:var(--c-blue);border-color:var(--c-blue);color:var(--c-on-blue)}
+.lc-msg{min-height:1.4em;font-size:.86rem;color:var(--c-muted)}.lc-msg.bad{color:var(--c-danger)}
+</style>
+</head>
+<body>
+<div class="lc" id="lc">
+  <p>When a child is signed out on a tablet after closing time, Wren asks who stayed and writes it down here. The charge is the one in the
+    nursery’s Terms, and it goes to the staff who stayed. <b>Nothing here changes a bill:</b> add the charge yourself, then mark it below.</p>
+  <div class="lc-box" id="lc-switches"></div>
+  <p class="lc-msg" id="lc-msg" role="status"></p>
+  <div id="lc-list"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var API = '/api/attendance/late', $ = function (id) { return document.getElementById(id); };
+  function make(tag, text, props) { var e = document.createElement(tag); if (text != null) e.textContent = text; return Object.assign(e, props || {}); }
+  function say(t, bad) { $('lc-msg').textContent = t || ''; $('lc-msg').className = 'lc-msg' + (bad ? ' bad' : ''); }
+  function err(e) { return (e && (e.error || e.message)) || 'That did not work. Please try again.'; }
+  function pounds(p) { return '£' + (p % 100 ? (p / 100).toFixed(2) : p / 100); }
+
+  function switches(s) {
+    var box = $('lc-switches'); box.textContent = '';
+    [['enabled', 'Write down late collections', 'The tablets ask who stayed when a child is signed out after closing time.', false],
+     ['slip', 'Late slips for families', 'Staff can show or print the late slip straight after writing it down.', !s.enabled],
+     ['tell', 'Tell staff when somebody new may collect', 'When the office confirms a person a family has asked for, all staff get a notice in Wren to check the register. It names nobody.', false]].forEach(function (x) {
+      var l = make('label', null, { className: 'lc-sw' }), i = make('input', null, { type: 'checkbox', checked: !!s[x[0]], disabled: x[3], id: 'lc-' + x[0] }), t = make('span', x[1]);
+      t.appendChild(make('small', x[2])); l.append(i, t); box.appendChild(l);
+      i.addEventListener('change', function () {
+        var body = {}; body[x[0]] = i.checked; say('Saving…');
+        Wren.api(API + '/switches', { method: 'PUT', body: body }).then(function (n) { switches(n); say('Saved'); }).catch(function (e) { i.checked = !i.checked; say(err(e), true); });
+      });
+    });
+  }
+
+  function row(r) {
+    var b = make('div', null, { className: 'lc-row' }), top = make('div', null, { className: 'lc-top' });
+    top.append(make('span', r.first_name + ' ' + (r.last_name || '')), make('span', pounds(r.charge_pence))); b.appendChild(top);
+    var day = new Date(r.date + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
+    b.appendChild(make('div', day + ', left at ' + r.collected_at + ' (' + r.minutes_late + (r.minutes_late === 1 ? ' minute' : ' minutes') + ' after closing)' + (r.collected_by ? ', with ' + r.collected_by : ''), { className: 'lc-sub' }));
+    b.appendChild(make('div', 'Stayed: ' + (r.stayed_names || []).join(' and ') + (r.reason ? '. Reason: ' + r.reason : '') + (r.slip_given_at ? '. Slip given' : ''), { className: 'lc-sub' }));
+    var act = make('div', null, { className: 'lc-act' });
+    [['waiting', 'To decide'], ['on_bill', 'Added to the bill'], ['let_off', 'Let off']].forEach(function (o) {
+      var k = make('button', o[1], { type: 'button' }); k.setAttribute('aria-pressed', String(r.outcome === o[0]));
+      k.addEventListener('click', function () {
+        if (r.outcome === o[0]) return;
+        Wren.api(API + '/' + r.id + '/outcome', { method: 'PUT', body: { outcome: o[0] } }).then(function (n) {
+          r.outcome = n.outcome; b.replaceWith(row(r)); say('Saved');
+        }).catch(function (e) { say(err(e), true); });
+      });
+      act.appendChild(k);
+    });
+    b.appendChild(act); return b;
+  }
+
+  function load() {
+    Wren.api(API).then(function (d) {
+      switches(d.switches); var list = $('lc-list'); list.textContent = '';
+      list.appendChild(make('h2', 'The last three months'));
+      if (!d.rows.length) list.appendChild(make('p', d.switches.enabled ? 'None so far.' : 'None. Writing them down is switched off above.'));
+      d.rows.forEach(function (r) { list.appendChild(row(r)); });
+    }).catch(function (e) { say(err(e), true); });
+  }
+  document.addEventListener('wren:ready', load);
+})();
+</script>
+</body>
+</html>

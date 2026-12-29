@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- 27 Dec 2026 (task 788): lives in Documents → Reports → Last month. Opened on its own it goes there; the tab loads it with ?embed=1. -->
+<script>(function(){try{if(window.self===window.top&&new URLSearchParams(location.search).get('embed')!=='1')location.replace('/roost/documents.html#tab=reports/last-month');}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="wren-edition" content="admin">
+<title>Last month — Wren Admin</title>
+<link rel="stylesheet" href="/css/wren.css">
+<script src="/js/wren-theme.js?v=b351"></script>
+<link rel="stylesheet" href="/css/wren-shell-v2.css">
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js" defer></script>
+<style>
+.lm-bar { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.lm-bar label { display: grid; gap: 4px; font-size: .78rem; font-weight: 600; color: var(--c-muted); }
+.lm-bar select { min-height: 44px; min-width: 190px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--c-border-strong, var(--c-border)); background: var(--c-surface-solid); color: var(--c-text); font: inherit; }
+.lm-bar .btn { min-height: 44px; }
+.lm-note { font-size: .82rem; color: var(--c-muted); margin: 0 0 14px; line-height: 1.5; max-width: 72ch; }
+.lm-msg { padding: 14px; border: 1px solid var(--c-warn); border-radius: 10px; background: var(--c-warn-soft); color: var(--c-text); font-size: .9rem; }
+.lm-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.lm-tile { border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface); padding: 12px; min-width: 0; }
+.lm-tile span { display: block; font-size: .74rem; color: var(--c-muted); line-height: 1.35; }
+.lm-tile b { display: block; font-size: 1.25rem; color: var(--c-text); margin: 4px 0; overflow-wrap: anywhere; }
+.lm-tile b.none, .lm-f .now.none { color: var(--c-muted); font-weight: 600; font-size: .95rem; }
+.lm-was { font-size: .76rem; color: var(--c-muted); }
+.lm-was.good { color: var(--c-ok); }
+.lm-was.bad { color: var(--c-danger); }
+.lm-sec { border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface); padding: 14px; margin-bottom: 14px; }
+.lm-sec h2 { font-size: 1rem; margin: 0 0 10px; color: var(--c-text); }
+.lm-sec h3 { font-size: .85rem; margin: 16px 0 6px; color: var(--c-text); }
+.lm-f { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(120px, auto); gap: 4px 14px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--c-border); font-size: .88rem; color: var(--c-text); }
+.lm-f .now { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.lm-f .lm-was { text-align: right; }
+.lm-f small { grid-column: 1 / -1; color: var(--c-muted); font-size: .76rem; }
+@media (max-width: 560px) { .lm-f { grid-template-columns: minmax(0, 1fr) auto; } .lm-f .lm-was { grid-column: 1 / -1; text-align: left; } }
+.lm-scroll { overflow-x: auto; }
+.lm-t { border-collapse: collapse; width: 100%; font-size: .82rem; color: var(--c-text); }
+.lm-t th { text-align: left; font-size: .74rem; color: var(--c-muted); padding: 6px 12px 6px 0; border-bottom: 1px solid var(--c-border); }
+.lm-t td { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--c-border); }
+.lm-sec ul { margin: 12px 0 0; padding-left: 18px; font-size: .86rem; line-height: 1.5; color: var(--c-text); }
+.lm-about { margin-top: 12px; font-size: .78rem; color: var(--c-muted); line-height: 1.5; }
+.lm-about p { margin: 4px 0; }
+</style>
+</head>
+<body>
+<div id="wren-content">
+  <div class="page-header" style="margin-bottom:12px"><div class="page-title" style="font-size:1.05rem">Last month</div></div>
+  <div class="lm-bar">
+    <label for="lm-month">Month <select id="lm-month" disabled><option>Loading…</option></select></label>
+    <button type="button" class="btn btn-primary" id="lm-pdf" disabled>Download the PDF</button>
+  </div>
+  <p class="lm-note">How the nursery did in one month, next to the month before. Only you can open this. No child is named, and nothing is sent to anyone. Where Wren has no record it says “no data”, which is not the same as 0.</p>
+  <div id="lm-out" aria-live="polite"><p class="lm-note">Working out the figures…</p></div>
+</div>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); }, out = $('lm-out'), pick = $('lm-month'), pdf = $('lm-pdf'), asked = 0;
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+  // "up from £41,200 in October": the word carries it, the colour only helps.
+  function was(m, prevMonth) {
+    if (m.prev == null) return m.value == null ? '' : '<span class="lm-was">nothing to compare</span>';
+    var word = m.direction === 'up' ? 'up from ' : m.direction === 'down' ? 'down from ' : m.direction === 'flat' ? 'same as ' : '';
+    return '<span class="lm-was' + (m.good === true ? ' good' : m.good === false ? ' bad' : '') + '">' + word + esc(m.prev_display) + ' in ' + esc(prevMonth) + '</span>';
+  }
+
+  function draw(d) {
+    var prev = d.prev_month_label.split(' ')[0];
+    out.innerHTML = '<p class="lm-note"><strong style="color:var(--c-text)">' + esc(d.month_label) + '</strong>, open ' + esc(d.period.open_days) + ' days. ' + esc(d.prev_month_label) + ' was open ' + esc(d.prev_period.open_days) + ' days.</p>' +
+      '<div class="lm-tiles">' + d.headlines.map(function (m) {
+        return '<div class="lm-tile"><span>' + esc(m.label) + '</span><b' + (m.value == null ? ' class="none"' : '') + '>' + esc(m.display) + '</b>' + was(m, prev) + '</div>';
+      }).join('') + '</div>' +
+      d.sections.map(function (s) {
+        return '<section class="lm-sec"><h2>' + esc(s.title) + '</h2>' +
+          (s.no_data ? '<p class="lm-note" style="margin:0">Nothing is recorded for this yet.</p>' : '') +
+          s.metrics.map(function (m) {
+            return '<div class="lm-f"><span>' + esc(m.label) + '</span><span class="now' + (m.value == null ? ' none' : '') + '">' + esc(m.display) + '</span>' + (was(m, prev) || '<span></span>') + (m.note ? '<small>' + esc(m.note) + '</small>' : '') + '</div>';
+          }).join('') +
+          s.tables.filter(function (t) { return t.rows && t.rows.length; }).map(function (t) {
+            return '<h3>' + esc(t.title) + '</h3><div class="lm-scroll" tabindex="0" role="region" aria-label="' + esc(t.title) + '"><table class="lm-t"><thead><tr>' + t.columns.map(function (c) { return '<th scope="col">' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+              t.rows.map(function (r) { return '<tr>' + r.map(function (c) { return '<td>' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>' + (t.note ? '<p class="lm-about">' + esc(t.note) + '</p>' : '');
+          }).join('') +
+          (s.bullets.length ? '<ul>' + s.bullets.map(function (b) { return '<li>' + esc(b) + '</li>'; }).join('') + '</ul>' : '') +
+          (s.notes.length ? '<div class="lm-about">' + s.notes.map(function (n) { return '<p>' + esc(n) + '</p>'; }).join('') + '</div>' : '') +
+          '</section>';
+      }).join('');
+  }
+
+  function load(month) {
+    var mine = ++asked;
+    pdf.disabled = true;
+    out.innerHTML = '<p class="lm-note">Working out the figures…</p>';
+    return Wren.api('/api/month-report' + (month ? '?month=' + encodeURIComponent(month) : '')).then(function (d) {
+      if (mine !== asked) return;   // another month was chosen while this one was being worked out
+      if (pick.disabled) {
+        pick.innerHTML = d.months.map(function (m) { return '<option value="' + esc(m.month) + '">' + esc(m.label) + '</option>'; }).join('');
+        pick.disabled = false;
+      }
+      pick.value = d.month;
+      draw(d);
+      pdf.disabled = false;
+    }).catch(function (e) {
+      if (mine !== asked) return;
+      out.innerHTML = '<p class="lm-msg" role="alert">' + esc((e && e.error) || 'The figures could not be loaded. Try again in a minute.') + '</p>';
+      if (pick.disabled) pick.innerHTML = '<option>None to show</option>';
+    });
+  }
+  pick.addEventListener('change', function () { load(pick.value); });
+  pdf.addEventListener('click', function () {
+    pdf.disabled = true; pdf.textContent = 'Making the PDF…';
+    Wren.download('/api/month-report/pdf?month=' + encodeURIComponent(pick.value), 'last-month.pdf')
+      .catch(function (e) { Wren.toast(esc((e && e.error) || 'The PDF could not be made.'), 'error'); })
+      .then(function () { pdf.disabled = false; pdf.textContent = 'Download the PDF'; });
+  });
+  if (window.Wren && Wren.user) load(); else document.addEventListener('wren:ready', function () { load(); });
+})();
+</script>
+</body>
+</html>

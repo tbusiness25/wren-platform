@@ -1,0 +1,169 @@
+<!DOCTYPE html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PII Sanitiser · Wren</title>
+<script>try{if(window.self===window.top){var _t=sessionStorage.getItem('wrenToken');if(_t)fetch('/api/hide-names/access',{headers:{Authorization:'Bearer '+_t}}).then(function(r){return r.json()}).then(function(j){if(j&&j.access)location.replace('/hide-names.html')}).catch(function(){})}}catch(e){}</script>
+<link rel="stylesheet" href="/css/wren.css">
+<!-- b351 — the appearance engine, synchronous so a saved palette is on the page before first paint -->
+<script src="/js/wren-theme.js?v=b351"></script><link rel="stylesheet" href="/css/wren-shell-v2.css">
+<style>
+ :root{--bg:var(--c-bg);--card:var(--c-surface-solid);--bd:color-mix(in srgb,var(--c-text) 10%,transparent);--txt:var(--c-text);--mut:var(--c-muted);
+   --ok:var(--c-ok);--warn:var(--c-warn);--bad:var(--c-danger);--blue:var(--c-blue)}
+ .san-wrap{padding:18px;max-width:900px;margin:0 auto;color:var(--txt)}
+ h1{font-size:1.3rem;margin:0 0 4px}
+ .sub{color:var(--mut);font-size:.85rem;margin-bottom:20px}
+ .box{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px;margin:14px 0}
+ .box h3{margin:0 0 10px;font-size:.95rem;color:var(--txt)}
+ textarea{width:100%;min-height:180px;background:var(--bg);border:1px solid var(--bd);
+   border-radius:8px;padding:12px;color:var(--txt);font-family:ui-monospace,monospace;
+   font-size:.85rem;resize:vertical}
+ .btn-row{display:flex;gap:10px;margin:12px 0}
+ .btn{background:var(--card);border:1px solid var(--bd);color:var(--txt);border-radius:10px;
+   padding:10px 16px;font-size:.85rem;cursor:pointer;font-weight:600}
+ .btn:hover{border-color:var(--blue)}
+ .btn.primary{background:var(--blue);border-color:var(--blue);color:var(--c-on-blue)}
+ .btn:disabled{opacity:.5;cursor:default}
+ #san-stats{font-size:.78rem;color:var(--mut);margin-top:8px}
+ .repl{margin-top:12px}
+ .repl-item{background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:8px 12px;
+   margin:6px 0;font-size:.78rem;display:flex;gap:12px;align-items:center}
+ .repl-token{color:var(--warn);font-weight:700;font-family:ui-monospace,monospace}
+ .repl-type{color:var(--mut)}
+ #san-output:empty{display:none}
+ .warning{background:color-mix(in srgb,var(--c-warn) 10%,transparent);border-color:var(--warn);color:color-mix(in srgb,var(--warn) 72%,var(--c-text));
+   padding:8px 12px;border-radius:6px;margin:10px 0;font-size:.78rem}
+ .check-row{display:flex;align-items:center;gap:8px;margin:10px 0}
+ .check-row input{width:auto;margin:0}
+/* bughunt3-1124: this page's own colours were Wren-dark only, so a light theme showed navy panels with dark text. Remap on light; dark unchanged. */
+:root:is([data-wren-theme="light"],[data-wren-theme="contrast-light"]){--bg:var(--c-bg);--card:var(--c-surface);--bd:var(--c-border-strong);--txt:var(--c-text);--mut:var(--c-muted);--ok:var(--c-ok);--warn:var(--c-warn);--bad:var(--c-danger);--blue:var(--c-blue);--in:var(--c-surface-2);--on-blue:var(--c-on-blue)}
+</style></head>
+<body data-portal="admin">
+<div class="san-wrap">
+  <h1>🔒 PII Sanitiser</h1>
+  <div class="sub">Strip identifying data from text before sending to cloud AI. Runs fully local — no data leaves the device until you copy the sanitised output.</div>
+
+  <div class="box">
+    <h3>1. Input text</h3>
+    <textarea id="san-input" placeholder="Paste text containing names, emails, phone numbers, postcodes, etc."></textarea>
+    <div class="check-row">
+      <input type="checkbox" id="san-deep">
+      <label for="san-deep">Deep mode (AI-assisted — requires local Ollama)</label>
+    </div>
+    <div class="btn-row">
+      <button class="btn primary" data-h-click="44fbc.1">Sanitise</button>
+      <button class="btn" data-h-click="44fbc.2">Clear</button>
+    </div>
+    <div id="san-stats"></div>
+  </div>
+
+  <div id="san-output"></div>
+</div>
+
+<script src="/js/wren-core.js"></script>
+<script src="/icons/wren-icons.js?v=b146" defer></script>
+<script src="/js/wren-shell-v2.js"></script>
+<script>
+document.addEventListener('wren:ready', init);
+
+function init() {
+  // Ready
+}
+
+async function sanitise() {
+  const input = document.getElementById('san-input').value.trim();
+  if (!input) {
+    alert('Please enter text to sanitise');
+    return;
+  }
+
+  const deep = document.getElementById('san-deep').checked;
+  const stats = document.getElementById('san-stats');
+  const outputDiv = document.getElementById('san-output');
+
+  stats.textContent = deep ? 'Sanitising (deep mode — may take 10s)...' : 'Sanitising...';
+  outputDiv.innerHTML = '';
+
+  try {
+    const response = await fetch('/api/sanitiser/text' + (deep ? '?deep=1' : ''), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${sessionStorage.getItem('wrenToken')}`
+      },
+      body: JSON.stringify({ text: input })
+    });
+
+    if (!response.ok) {
+      throw new Error('Sanitisation failed');
+    }
+
+    const data = await response.json();
+
+    stats.textContent = `Sanitised — ${data.replacements.length} items replaced${data.deep_mode ? ' (deep mode)' : ''}`;
+
+    let html = '<div class="box"><h3>2. Sanitised output</h3>';
+    html += `<textarea id="san-result" readonly>${data.sanitised}</textarea>`;
+    html += '<div class="btn-row"><button class="btn primary" data-h-click="44fbc.3">Copy sanitised text</button></div>';
+
+    if (data.warnings && data.warnings.length > 0) {
+      html += '<div class="warning">⚠️ ' + data.warnings.join('; ') + '</div>';
+    }
+
+    if (data.replacements.length > 0) {
+      html += '<div class="repl"><strong style="font-size:.85rem;color:var(--txt)">Replacements made:</strong>';
+      data.replacements.forEach(r => {
+        html += `<div class="repl-item">
+          <span class="repl-token">${r.token}</span>
+          <span class="repl-type">${r.type}</span>
+          <span style="color:var(--mut)">(was: ${r.original_masked})</span>
+        </div>`;
+      });
+      html += '</div>';
+    }
+
+    html += '</div>';
+    outputDiv.innerHTML = html;
+
+  } catch (e) {
+    stats.textContent = 'Error: ' + e.message;
+    console.error(e);
+  }
+}
+
+function copyResult() {
+  const result = document.getElementById('san-result');
+  result.select();
+  document.execCommand('copy');
+  alert('Sanitised text copied to clipboard');
+}
+</script>
+<script>
+/* b785: inline handlers moved onto listeners (the portals refuse on*= attributes). One registry per document, so a
+   section that is loaded twice does not register its listeners twice. */
+(function () {
+  var R = window.__b785 = window.__b785 || { H: {}, on: {} };
+  R.H["44fbc"] = {
+    1: function (event) { sanitise(); },
+    2: function (event) { document.getElementById('san-input').value='';document.getElementById('san-output').innerHTML=''; },
+    3: function (event) { copyResult(); }
+  };
+  function fire(t, e, el) {
+    var v = String(el.getAttribute('data-h-' + t)), i = v.lastIndexOf('.'), tbl = R.H[v.slice(0, i)], f = tbl && tbl[v.slice(i + 1)];
+    if (!f) return;
+    var r; try { r = f.call(el, e); } catch (err) { if (window.console) console.error('handler', err); }
+    if (r === false) e.preventDefault();
+  }
+  ["click"].forEach(function (t) {
+    if (R.on[t]) return; R.on[t] = 1;
+    var nb = ["focus","blur","error","mouseover","mouseout"].indexOf(t) >= 0;
+    document.addEventListener(t, function (e) {
+      var el = e.target; if (!el || !el.closest) return;
+      if (nb) { if (el.hasAttribute && el.hasAttribute('data-h-' + t)) fire(t, e, el); return; }
+      var stopped = false, orig = e.stopPropagation;
+      e.stopPropagation = function () { stopped = true; return orig.apply(e, arguments); };
+      while (el && el.nodeType === 1 && !stopped) { if (el.hasAttribute('data-h-' + t)) fire(t, e, el); el = el.parentElement; }
+      e.stopPropagation = orig;
+    }, nb);
+  });
+})();
+</script>
+</body></html>

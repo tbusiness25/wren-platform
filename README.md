@@ -50,6 +50,11 @@ For the self-hosting crowd specifically:
 
 ## Quick start (self-host)
 
+There are two ways to run Wren:
+
+- **On its own mini PC.** The [install kit](https://getwren.co.uk/install.html) makes a USB stick that sets up the whole computer: Ubuntu, Wren, an encrypted disk, backups and updates. It's an early version, tested on virtual machines and not yet on a real mini PC. It erases the computer it is installed on.
+- **On a computer you already use, with Docker.** That's the rest of this section.
+
 Everything you need is in [`docker/eyfs-selfhost/`](docker/eyfs-selfhost/). You need **Docker with the Compose plugin** on a 64-bit machine with at least 4 GB of RAM: Linux, Windows (Docker Desktop on WSL 2), macOS, or a Raspberry Pi 4/5 running 64-bit Raspberry Pi OS (an SSD rather than an SD card for real use).
 
 ```bash

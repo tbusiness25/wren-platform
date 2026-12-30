@@ -1,28 +1,100 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en-GB">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="wren-edition" content="secondary">
-<title>Options Process — Wren Secondary</title>
+<title>GCSE options — Wren Secondary</title>
 <link rel="stylesheet" href="/css/wren.css">
-  <link rel="stylesheet" href="/css/wren-shell-v2.css">
+<link rel="stylesheet" href="/css/wren-shell-v2.css">
 <script src="/icons/wren-icons.js?v=b146" defer></script>
 <script src="/js/wren-shell-v2.js" defer></script>
+<!-- 30 Dec 2026: this page used to say "Coming soon". It uses the option choices the program already kept: one subject for each pupil in each block.
+     A confirmed choice puts the pupil in that option group, so its lessons and homework show on their own page and their parents' page. -->
+<style>
+.op-bar{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:16px}
+.op-bar label{font-size:.75rem;color:var(--c-muted);display:block;margin-bottom:4px}
+.op-bar select,.op-bar input,.op-table select{padding:8px 10px;min-height:40px;border-radius:8px;border:1px solid var(--c-border);background:var(--c-surface);color:var(--c-text);font:inherit;font-size:.85rem}
+.op-blocks{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-bottom:20px}
+.op-block{background:var(--c-surface);border:1px solid var(--c-border);border-radius:12px;padding:14px}
+.op-block h2{font-size:.9rem;margin:0 0 8px}
+.op-block div{display:flex;justify-content:space-between;font-size:.82rem;padding:3px 0;color:var(--c-muted)}
+.op-block b{color:var(--c-text)}.op-block .full b{color:#f59e0b}
+.op-wrap{overflow-x:auto;border:1px solid var(--c-border);border-radius:12px}
+.op-table{width:100%;border-collapse:collapse;font-size:.85rem}
+.op-table th,.op-table td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--c-border);white-space:nowrap}
+.op-table th{font-size:.72rem;color:var(--c-muted);text-transform:uppercase}
+.op-table td label{display:inline-flex;align-items:center;gap:4px;margin-left:6px;font-size:.75rem;color:var(--c-muted);min-height:32px}
+#op-said{min-height:1.4em;font-size:.85rem;color:var(--c-muted);margin:0 0 10px}#op-said.bad{color:#ef4444}
+</style>
 </head>
 <body>
 <div id="wren-content">
-  <div class="page-header">
-    <div>
-      <div class="page-title">Options Process</div>
-      <div class="page-subtitle">GCSE subject choices</div>
-    </div>
+  <div class="page-header"><div><div class="page-title">GCSE options</div><div class="page-subtitle">One subject for each pupil in each block</div></div></div>
+  <div class="op-bar">
+    <div><label for="op-year">Year</label><select id="op-year"><option value="9">Year 9, choosing now</option><option value="10">Year 10</option><option value="11">Year 11</option></select></div>
+    <div><label for="op-form">Form</label><select id="op-form"><option value="">All forms</option></select></div>
+    <div><label for="op-find">Find a pupil</label><input id="op-find" type="search" placeholder="Name"></div>
+    <div><label for="op-show">Show</label><select id="op-show"><option value="">Everybody</option><option value="todo">Something to choose or confirm</option></select></div>
   </div>
-  <div style="margin-top:40px;text-align:center;padding:60px 24px;background:var(--c-surface,#1e293b);border:1px solid var(--c-border,#2d3748);border-radius:16px;max-width:560px;margin-left:auto;margin-right:auto">
-    <div style="font-size:2.5rem;margin-bottom:16px">🚧</div>
-    <h2 style="font-size:1.25rem;font-weight:700;color:var(--c-text,#f1f5f9);margin-bottom:10px">Coming soon — this feature is in development</h2>
-    <p style="font-size:.9rem;color:var(--c-muted,#94a3b8);line-height:1.65;max-width:400px;margin:0 auto">The GCSE options process module will be available in a future release. Manage Year 9 subject choices, block allocations, and capacity planning.</p>
-  </div>
+  <p id="op-said" role="status"></p>
+  <div class="op-blocks" id="op-blocks"></div>
+  <div class="op-wrap"><table class="op-table"><thead id="op-head"></thead><tbody id="op-body"><tr><td>Loading…</td></tr></tbody></table></div>
 </div>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); }, pupils = [], blocks = [], choices = {};
+  var esc = function (t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var yearOf = function (p) { return String(p.year_group || '').replace(/^Year\s*/i, ''); }, formOf = function (p) { return p.form_group || p.class_group || ''; };
+  function said(t, bad) { $('op-said').textContent = t; $('op-said').className = bad ? 'bad' : ''; }
+
+  function load() {
+    var y = $('op-year').value;
+    return Promise.all([Wren.api('/api/children'), Wren.api('/api/secondary-student/option-blocks?year=' + y), Wren.api('/api/secondary-student/option-choices')]).then(function (r) {
+      pupils = (r[0].children || r[0]).filter(function (p) { return yearOf(p) === y && p.is_active !== false; }).sort(function (a, b) { return String(a.last_name).localeCompare(b.last_name) || String(a.first_name).localeCompare(b.first_name); });
+      blocks = r[1]; choices = {}; r[2].forEach(function (c) { choices[c.child_id + '|' + c.block] = c; });
+      var forms = pupils.map(formOf).filter(function (f, i, a) { return f && a.indexOf(f) === i; }).sort();
+      $('op-form').innerHTML = '<option value="">All forms</option>' + forms.map(function (f) { return '<option>' + esc(f) + '</option>'; }).join('');
+      draw();
+    }).catch(function (e) { said('The options did not load: ' + e.message, true); });
+  }
+  function counts() {
+    $('op-blocks').innerHTML = blocks.map(function (b) {
+      return '<div class="op-block"><h2>Block ' + esc(b.block) + '</h2>' + b.subjects.map(function (s) {
+        var n = pupils.filter(function (p) { var c = choices[p.id + '|' + b.block]; return c && c.subject === s; }).length;
+        return '<div' + (n > 30 ? ' class="full"' : '') + '><span>' + esc(s) + '</span><b>' + n + (n > 30 ? ', over 30' : '') + '</b></div>'; }).join('') + '</div>'; }).join('');
+  }
+  function draw() {
+    counts();
+    var form = $('op-form').value, find = $('op-find').value.toLowerCase().trim(), todo = $('op-show').value === 'todo';
+    var rows = pupils.filter(function (p) {
+      return (!form || formOf(p) === form) && (!find || (p.first_name + ' ' + p.last_name).toLowerCase().indexOf(find) >= 0)
+        && (!todo || blocks.some(function (b) { var c = choices[p.id + '|' + b.block]; return !c || !c.confirmed; })); });
+    $('op-head').innerHTML = '<tr><th>Pupil</th><th>Form</th>' + blocks.map(function (b) { return '<th>Block ' + esc(b.block) + '</th>'; }).join('') + '</tr>';
+    $('op-body').innerHTML = rows.map(function (p) {
+      var name = p.first_name + ' ' + p.last_name;
+      return '<tr><td><b>' + esc(name) + '</b></td><td>' + esc(formOf(p)) + '</td>' + blocks.map(function (b) {
+        var c = choices[p.id + '|' + b.block], list = b.subjects.slice(); if (c && list.indexOf(c.subject) < 0) list.push(c.subject);
+        return '<td><select data-p="' + p.id + '" data-b="' + esc(b.block) + '" aria-label="' + esc(name + ', block ' + b.block) + '"><option value="">Not chosen</option>'
+          + list.map(function (s) { return '<option' + (c && c.subject === s ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') + '</select>'
+          + (c ? '<label><input type="checkbox" data-c="' + c.id + '" data-k="' + p.id + '|' + esc(b.block) + '"' + (c.confirmed ? ' checked' : '') + '>Confirmed</label>' : '') + '</td>'; }).join('') + '</tr>';
+    }).join('') || '<tr><td colspan="' + (blocks.length + 2) + '">Nobody to show.</td></tr>';
+  }
+  $('op-body').addEventListener('change', function (e) {
+    var d = e.target.dataset, key, twice;
+    if (d.c) { Wren.api('/api/secondary-student/option-choices/' + d.c, { method: 'PATCH', body: JSON.stringify({ confirmed: e.target.checked }) })
+      .then(function (c) { choices[d.k] = c; said(c.confirmed ? 'Confirmed.' : 'No longer confirmed.'); }).catch(function (x) { said('Not saved: ' + x.message, true); draw(); }); return; }
+    if (!d.p) return;
+    key = d.p + '|' + d.b; var was = choices[key], subject = e.target.value;
+    twice = subject && blocks.some(function (b) { var c = choices[d.p + '|' + b.block]; return b.block !== d.b && c && c.subject === subject; });
+    if (twice) { said('This pupil already has ' + subject + ' in another block.', true); e.target.value = was ? was.subject : ''; return; }
+    (subject ? Wren.api('/api/secondary-student/option-choices', { method: 'POST', body: JSON.stringify({ child_id: Number(d.p), block: d.b, subject: subject, confirmed: false }) }).then(function (c) { choices[key] = c; })
+      : was ? Wren.api('/api/secondary-student/option-choices/' + was.id, { method: 'DELETE' }).then(function () { delete choices[key]; }) : Promise.resolve())
+      .then(function () { said('Saved.'); draw(); }).catch(function (x) { said('Not saved: ' + x.message, true); draw(); });
+  });
+  $('op-year').addEventListener('change', load); ['op-form', 'op-show'].forEach(function (i) { $(i).addEventListener('change', draw); }); $('op-find').addEventListener('input', draw);
+  document.addEventListener('wren:ready', load);
+})();
+</script>
 </body>
 </html>

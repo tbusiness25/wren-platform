@@ -32,7 +32,7 @@ async function load() {
   const p = new URLSearchParams();
   if (served) p.set('served', served);
   const data = await fetch('/api/detentions?' + p, { headers: _auth() }).then(r=>r.json()).catch(()=>[]);
-  const fmt = d => { if(!d)return'—'; const [y,m,day]=d.split('-'); return `${day}/${m}/${y}`; };
+  const fmt = d => { if(!d)return'—'; const [y,m,day]=String(d).slice(0,10).split('-'); return `${day}/${m}/${y}`; };
   document.getElementById('det-list').innerHTML = data.length ? data.map(d => `
     <div style="background:var(--card-bg);border:1px solid ${d.served?'var(--border)':'#7f1d1d'};border-radius:10px;padding:14px 18px;margin-bottom:10px;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
       <div style="flex:1;min-width:0">
@@ -52,7 +52,27 @@ async function serve(id) {
   load();
 }
 document.getElementById('filter-served').addEventListener('change', load);
-document.getElementById('btn-set-detention').addEventListener('click', () => alert('Set detention — to be wired up'));
+// 30 Dec 2026: the button used to say "to be wired up"
+let detPupils = null;
+async function setDetention() {
+  if (!detPupils) detPupils = (await fetch('/api/children', { headers: _auth() }).then(r => r.json()).catch(() => [])).map(p => ({ id: p.id, text: `${p.last_name}, ${p.first_name} (${p.form_group || p.class_group || p.year_group || ''})` })).sort((a, b) => a.text.localeCompare(b.text));
+  const next = new Date(); do { next.setDate(next.getDate() + 1); } while ([0, 6].includes(next.getDay()));
+  const safe = t => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  Wren.modal('Set a detention', `
+    <div class="form-group"><label class="form-label" for="dt-who">Pupil</label><input class="form-control" id="dt-who" list="dt-list" placeholder="Start typing a surname" autocomplete="off"><datalist id="dt-list">${detPupils.map(p => `<option value="${safe(p.text)}">`).join('')}</datalist></div>
+    <div class="form-row"><div class="form-group"><label class="form-label" for="dt-date">Date</label><input class="form-control" type="date" id="dt-date" value="${next.toLocaleDateString('en-CA')}"></div>
+    <div class="form-group"><label class="form-label" for="dt-min">Minutes</label><select class="form-control" id="dt-min"><option>15</option><option selected>30</option><option>45</option><option>60</option></select></div></div>
+    <div class="form-group"><label class="form-label" for="dt-why">Reason</label><textarea class="form-control" id="dt-why" rows="2"></textarea></div>
+    <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" id="dt-told"> Home has been told</label>`, [
+    { label: 'Save', class: 'btn-primary', close: false, action: () => {
+      const v = id => document.getElementById(id).value.trim(), pupil = detPupils.find(p => p.text === v('dt-who'));
+      if (!pupil) return Promise.reject({ error: 'Choose the pupil from the list' });
+      if (!v('dt-date') || !v('dt-why')) return Promise.reject({ error: 'Write the date and the reason' });
+      return fetch('/api/detentions', { method: 'POST', headers: { ..._auth(), 'Content-Type': 'application/json' }, body: JSON.stringify({ pupil_id: pupil.id, set_by_teacher_id: (Wren.user || {}).id, reason: v('dt-why'), scheduled_date: v('dt-date'), duration_minutes: Number(v('dt-min')), parent_notified: document.getElementById('dt-told').checked }) })
+        .then(r => r.ok ? r.json() : Promise.reject()).then(() => { document.querySelector('.wren-modal-overlay .modal-close').click(); Wren.toast('Detention saved', 'success'); load(); });
+    } }, { label: 'Cancel', class: 'btn-ghost' }]);
+}
+document.getElementById('btn-set-detention').addEventListener('click', setDetention);
 document.getElementById('det-list').addEventListener('click', function(e) {
   const btn = e.target.closest('[data-action="serve-detention"]');
   if (btn) serve(parseInt(btn.dataset.id));

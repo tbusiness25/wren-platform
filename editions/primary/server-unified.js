@@ -77,6 +77,8 @@ app.use('/api', (req, res, next) => {
 // 29 Dec 2026: a signed-in parent may ask only for what the parent pages use, for their own children. The list is in the file.
 app.use('/api', require('../../src/middleware/signed-in-only'));   // and nobody who is not signed in, bar a short list
 app.use('/api', require('../../src/middleware/school-parent-guard'));
+app.use('/api', require('../../src/middleware/pupil-guard'));
+app.use('/api', require('../../src/middleware/two-factor-gate'));
 
 // ── HR portal: block child-facing HTML routes ──────────────────────────────────
 const CHILD_ROUTE_PATTERNS = [

@@ -21,37 +21,20 @@
 </div>
 
 <script>
+// 30 Dec 2026: the table never filled and Save said "saved" without saving. Both now use the training records the rest of Wren uses (/api/cpd).
+const cpdEsc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const cpdDay = d => d ? String(d).slice(0, 10).split('-').reverse().join('/') : '—';
+const cpdBoss = () => ['manager', 'deputy_manager', 'admin', 'headteacher'].includes((Wren.user || {}).role);
 async function loadCpd() {
+  const area = document.getElementById('cpd-area');
   try {
-    const user = Wren.user;
-    if (!user) return;
-    const staff = await Wren.api('/api/staff');
-    const allStaff = ['manager','deputy_manager'].includes(user.role) ? staff : [{ id: user.id, first_name: user.name }];
-
-    // For simplicity show current user's records via absences endpoint placeholder
-    // In a full build CPD has its own route
-    document.getElementById('cpd-area').innerHTML = `
-      <div class="card">
-        <div class="card-header">
-          <div class="card-title">Training Records</div>
-          <span class="badge badge-blue">${user.name}</span>
-        </div>
-        <div class="alert alert-info">
-          CPD records are seeded with demo data. Full CPD management including certificates and expiry tracking is available in the production version.
-        </div>
-        <div class="table-wrapper">
-          <table>
-            <thead><tr>
-              <th>Course</th><th>Provider</th><th>Completed</th><th>Expiry</th><th>Hours</th><th>Status</th>
-            </tr></thead>
-            <tbody id="cpd-rows">
-              <tr><td colspan="6" style="text-align:center;padding:20px;color:#94a3b8">Loading...</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
-  } catch(e) {}
+    const rows = await Wren.api('/api/cpd'), today = new Date().toISOString().slice(0, 10), boss = cpdBoss();
+    const status = r => r.awaiting_confirmation ? 'Waiting to be checked' : !r.expiry_date ? 'Done' : String(r.expiry_date).slice(0, 10) < today ? '<span class="badge badge-red">Run out</span>' : '<span class="badge badge-green">In date</span>';
+    area.innerHTML = rows.length ? `<div class="card"><div class="card-header"><div class="card-title">${boss ? 'Everybody\'s training' : 'My training'}</div><span class="badge badge-blue">${rows.length}</span></div>
+      <div class="table-wrapper"><table><thead><tr>${boss ? '<th>Name</th>' : ''}<th>Course</th><th>Provider</th><th>Completed</th><th>Runs out</th><th>Hours</th><th>Status</th></tr></thead><tbody>
+      ${rows.map(r => `<tr>${boss ? `<td>${cpdEsc(r.staff_name || '—')}</td>` : ''}<td>${cpdEsc(r.course_name)}</td><td>${cpdEsc(r.provider || '—')}</td><td>${cpdDay(r.completion_date)}</td><td>${cpdDay(r.expiry_date)}</td><td>${r.hours ? Number(r.hours) : '—'}</td><td>${status(r)}</td></tr>`).join('')}
+      </tbody></table></div></div>` : '<div class="empty-state"><div class="empty-title">No training recorded yet</div></div>';
+  } catch (e) { area.innerHTML = '<div class="empty-state"><div class="empty-title">The training records did not load</div></div>'; }
 }
 
 function newRecord() {
@@ -87,15 +70,18 @@ function newRecord() {
       </div>
     </div>
   `, [
-    { label: 'Save', class: 'btn-primary', action: () => {
-      Wren.toast('Training record saved ✓', 'success');
+    { label: 'Save', class: 'btn-primary', close: false, action: () => {   // stays open until it has really saved
+      const v = id => document.getElementById(id).value.trim();
+      if (!v('cpd-name')) return Promise.reject({ error: 'Write the course name first' });
+      return Wren.api('/api/cpd', { method: 'POST', body: { course_name: v('cpd-name'), provider: v('cpd-provider'), completion_date: v('cpd-date'), expiry_date: v('cpd-expiry'), hours: v('cpd-hours'), is_mandatory: document.getElementById('cpd-mandatory').checked } })
+        .then(() => { document.querySelector('.wren-modal-overlay .modal-close').click(); Wren.toast('Training record saved ✓', 'success'); loadCpd(); });
     }},
     { label: 'Cancel', class: 'btn-ghost' }
   ]);
 }
 
 document.getElementById('btn-cpd-new').addEventListener('click', newRecord);
-loadCpd();
+if (window.Wren && Wren.user) loadCpd(); else document.addEventListener('wren:ready', loadCpd);   // not before the page is signed in
 </script>
 </body>
 </html>

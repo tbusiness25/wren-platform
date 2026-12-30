@@ -12,15 +12,23 @@ app.use('/api/stripe/webhook',     _webhooks.stripe);
 app.use('/api/gocardless/webhook', _webhooks.gocardless);
 
 app.use(express.json({ limit: '10mb' }));
+// 30 Dec 2026: photos on observations, incidents and messages, and children's and staff's own photos (they came up blank here)
+{ const media = require('../../src/lib/media-answers'); app.use(media.signAnswers); app.use(media.bareAddresses); media.photoFolders(app); }
 // 29 Dec 2026: a signed-in parent may ask only for what the parent pages use, for their own children. The list is in the file.
 app.use('/api', require('../../src/middleware/signed-in-only'));   // and nobody who is not signed in, bar a short list
 app.use('/api', require('../../src/middleware/school-parent-guard'));
+app.use('/api', require('../../src/middleware/pupil-guard'));   // a pupil: their own pages
+app.use('/api', require('../../src/middleware/two-factor-gate'));   // a PIN without the code from the phone opens nothing
 app.use(require('cors')({ origin: process.env.ALLOWED_ORIGIN || false, credentials: true }));
 app.use(require('helmet')({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
       scriptSrc: ["'self'", "'unsafe-inline'"],
+      // 30 Dec 2026: about 350 buttons on the school pages use onclick=. Helmet's own default blocks every one, so sign-in keypads and tabs did nothing.
+      // scriptSrc above already allows inline script, so this opens nothing new (editions/ht does the same for its learning pages, b649).
+      scriptSrcAttr: ["'unsafe-inline'"],
+      upgradeInsecureRequests: null,   // a school's own Wren may be plain http inside the building
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
       imgSrc: ["'self'", "data:", "blob:", "https://www.twinkl.co.uk", "https://*.twinkl.co.uk", "https://ik.imagekit.io"],
       connectSrc: ["'self'"],
@@ -31,6 +39,7 @@ app.use(require('helmet')({
   }
 }));
 app.use(scopeFilter);
+app.use('/api/media', require('../../src/routes/media-refresh'));   // a page left open past its photo links' ten minutes
 
 // ── No-cache for all HTML responses ──────────────────────────────────────────
 app.use((req, res, next) => {

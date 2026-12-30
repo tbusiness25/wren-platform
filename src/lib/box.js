@@ -26,6 +26,10 @@ const ACTIONS = {
   'recovery-key-shown': [],                                            // the school has written the disk key down: shred it
   'certificate': ['names'],
   'ai-local': ['enabled'],
+  'ups': ['mode', 'server', 'user', 'password'],                       // b781: UPS shutdown signal (NUT), off unless configured
+  'update-check': [],                                                  // b781: is the newest signed update file genuine, and would it apply
+  'update-apply': [],                                                  // b781: install it (database saved first, automatic rollback)
+  'school-seed': ['kind'],                                             // b781: load the empty primary-school database (only while the box is still empty)
 };
 
 // A Wren box: another edition's Wren, with the box folder mounted. NEVER the nursery's own site: whatever is or is not on that

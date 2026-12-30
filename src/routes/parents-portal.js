@@ -22,14 +22,26 @@ function parentAuth(req, res, next) {
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     const expectedAud = req._portal || 'parents';
-    // TODO(strict-aud): Remove legacy-allow after 2026-05-20 — reject all tokens without aud
-    if (decoded.aud && decoded.aud !== expectedAud) {
+    if (decoded.aud !== expectedAud) {   // 30 Dec 2026: the grace period ended on 20 May; a link to one form has no aud and used to get in here
       return res.status(401).json({ error: 'Invalid token audience' });
     }
-    if (!decoded.aud) console.warn(`[parentAuth] legacy token without aud, user=${decoded.id}`);
-    req.parent = decoded;
+    // 30 Dec 2026: a parent, and nobody else. On the school's own address a teacher's sign-in has the same aud, and read any family's messages and bills here.
+    if (decoded.role !== 'parent' || !decoded.email && !String(decoded.name || '').includes('@')) return res.status(403).json({ error: 'For parents only' });
+    req.parent = { ...decoded, email: String(decoded.email || decoded.name).toLowerCase().trim() };
     next();
   } catch { return res.status(401).json({ error: 'Invalid token' }); }
+}
+
+// 30 Dec 2026: the child in the address must be this parent's own, asked of the database each time, so a parent who is taken off loses it at once.
+async function isOwnChild(parent, childId) {
+  if (!/^\d{1,9}$/.test(String(childId))) return false;
+  const { rows } = await getPool().query(
+    'SELECT 1 FROM parent_portal_access WHERE lower(email) = $1 AND child_id = $2 AND is_active = true LIMIT 1', [parent.email, Number(childId)]);
+  return rows.length > 0;
+}
+async function ownChild(req, res, next) {
+  try { if (await isOwnChild(req.parent, req.params.childId)) return next(); } catch { /* refuse */ }
+  res.status(403).json({ error: 'You can only see your own children' });
 }
 
 // ── POST /parent-login — email + password ────────────────────────────────────
@@ -121,7 +133,7 @@ router.get('/children', parentAuth, async (req, res) => {
               c.date_of_birth, c.attendance_pct, c.sen_status, c.pupil_premium
        FROM parent_portal_access pa
        JOIN children c ON c.id = pa.child_id
-       WHERE pa.email = $1 AND pa.is_active = true`,
+       WHERE lower(pa.email) = $1 AND pa.is_active = true`,
       [req.parent.email]
     );
     res.json(rows);
@@ -129,7 +141,7 @@ router.get('/children', parentAuth, async (req, res) => {
 });
 
 // ── GET /messages/:childId ────────────────────────────────────────────────────
-router.get('/messages/:childId', parentAuth, async (req, res) => {
+router.get('/messages/:childId', parentAuth, ownChild, async (req, res) => {
   try {
     const db = getPool();
     // Try messages via thread (primary schema: message_threads + messages)
@@ -153,7 +165,7 @@ router.get('/messages/:childId', parentAuth, async (req, res) => {
 });
 
 // ── POST /messages/:childId ───────────────────────────────────────────────────
-router.post('/messages/:childId', parentAuth, async (req, res) => {
+router.post('/messages/:childId', parentAuth, ownChild, async (req, res) => {
   const { body } = req.body;
   if (!body) return res.status(400).json({ error: 'Message body required' });
   try {
@@ -189,7 +201,7 @@ router.post('/messages/:childId', parentAuth, async (req, res) => {
 });
 
 // ── GET /invoices/:childId ────────────────────────────────────────────────────
-router.get('/invoices/:childId', parentAuth, async (req, res) => {
+router.get('/invoices/:childId', parentAuth, ownChild, async (req, res) => {
   try {
     const db = getPool();
     const { rows } = await db.query(
@@ -210,6 +222,7 @@ router.post('/checkout', parentAuth, async (req, res) => {
     let amount = 500, desc = 'School payment';
     if (invoice_id) {
       const { rows } = await db.query('SELECT * FROM invoices WHERE id=$1', [invoice_id]);
+      if (!rows[0] || !(await isOwnChild(req.parent, rows[0].child_id))) return res.status(403).json({ error: 'You can only pay your own bills' });
       if (rows[0]) { amount = Math.round(parseFloat(rows[0].amount) * 100); desc = rows[0].description || desc; }
     }
     const session = await stripe.checkout.sessions.create({

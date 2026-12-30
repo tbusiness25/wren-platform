@@ -1,5 +1,20 @@
 # Changelog
 
+## 30 December 2026
+
+**Security (all editions): please update**
+- Half a sign-in opens nothing. When a head or manager has typed a PIN but not yet the code from their phone, only the page for that code answers (`src/middleware/two-factor-gate.js`). In the primary and secondary editions the PIN alone used to be enough for some pages
+- A link to one form, or a ticket for one picture, is not a sign-in any more. The list of phone calls accepted them
+- A pupil's sign-in opens the pupil's own pages and nothing else (`src/middleware/pupil-guard.js`). "Who am I" could answer a pupil with the details of a member of staff who had the same number
+
+**Primary and secondary**
+- Buttons that did nothing on the school pages work again: sign-in keypads, tabs, points, detentions, homework
+- Photos show on observations, incidents, messages and profiles
+- Saving a register updates each pupil's attendance figure, which the front page and lists show
+- Attainment 8 is added up the way the Department for Education does it. The invented Progress 8 figure is gone: it needs Key Stage 2 results, which Wren does not hold
+- Heads and managers can set up the code from their phone on first sign-in
+- Training, resources, classes and a teacher's own class open with the right list first
+
 ## 29 December 2026 (since 10 December 2026)
 
 **Security (nursery, primary and secondary editions): please update**

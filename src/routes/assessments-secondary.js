@@ -64,39 +64,30 @@ router.put('/:id', async (req, res) => {
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
-// GET /progress8 — Progress 8 calculator for a cohort
+// GET /progress8 — Attainment 8 for a year group (the address keeps its old name). 30 Dec 2026: it never found a pupil who was in 'Year 11' (it looked
+// for '11'), read every grade as nothing, and called a tenth of the total "Progress 8". See src/lib/attainment8.js.
+// Uses each pupil's latest grade in each subject this school year, whatever kind of assessment it was. Until something is marked this year, it uses the
+// last year with grades in it; every line says which year that is.
+const { attainment8 } = require('../lib/attainment8');
 router.get('/progress8', async (req, res) => {
-  const { academic_year, class_group } = req.query;
-  const ay = academic_year || thisSchoolYear();
+  const { academic_year, class_group, year_group } = req.query;
   try {
-    const db = getPool();
-    const params = [ay];
-    let extra = class_group ? ' AND c.class_group=$2' : '';
-    if (class_group) params.push(class_group);
-    // Get GCSE grades (assessment_type = 'gcse')
+    const db = getPool(), yg = String(year_group || '11').replace(/^Year\s*/i, '');
+    const last = academic_year ? null : (await db.query(`
+      SELECT max(a.academic_year) AS y FROM assessments_secondary a JOIN children c ON c.id=a.child_id
+       WHERE a.grade IS NOT NULL AND a.academic_year <= $1 AND c.is_active=true AND regexp_replace(c.year_group, '^Year\\s*', '', 'i')=$2
+    `, [thisSchoolYear(), yg])).rows[0];
+    const ay = academic_year || (last && last.y) || thisSchoolYear();
     const { rows } = await db.query(`
-      SELECT c.id, c.first_name, c.last_name, c.class_group,
-        json_object_agg(a.subject, a.grade) as grades
+      SELECT c.id, c.first_name, c.last_name, c.class_group, json_object_agg(a.subject, a.grade) AS grades
       FROM children c
-      JOIN assessments_secondary a ON a.child_id=c.id AND a.academic_year=$1 AND a.assessment_type='gcse'
-      WHERE c.is_active=true AND c.year_group='11'${extra}
+      JOIN (SELECT DISTINCT ON (child_id, subject) child_id, subject, grade FROM assessments_secondary
+             WHERE academic_year=$1 AND grade IS NOT NULL ORDER BY child_id, subject, created_at DESC, id DESC) a ON a.child_id=c.id
+      WHERE c.is_active=true AND regexp_replace(c.year_group, '^Year\\s*', '', 'i')=$2 AND ($3::text IS NULL OR c.class_group=$3)
       GROUP BY c.id, c.first_name, c.last_name, c.class_group
-      ORDER BY c.last_name
-    `, params);
-    // Calculate Progress 8 score per pupil (simplified — grade points: A*=8,A=7,B=6,C=5,D=4,E=3,F=2,G=1, Num=direct)
-    const gradePoints = { 'A*':8,'A':7,'B':6,'C':5,'D':4,'E':3,'F':2,'G':1,'U':0,'9':9,'8':8,'7':7,'6':6,'5':5,'4':4,'3':3,'2':2,'1':1 };
-    const calc = rows.map(p => {
-      const g = p.grades || {};
-      const pt = s => gradePoints[s] || 0;
-      const eng = Math.max(pt(g['English Language']), pt(g['English Literature']));
-      const mat = pt(g['Maths']);
-      const ebacc = ['Science','History','Geography','French','Spanish','German','Computer Science'].map(s => pt(g[s])).sort((a,b)=>b-a).slice(0,3);
-      const open = Object.keys(g).filter(s => !['English Language','English Literature','Maths',...'Science,History,Geography,French,Spanish,German,Computer Science'.split(',')].includes(s)).map(s => pt(g[s])).sort((a,b)=>b-a).slice(0,3);
-      const total = eng + (mat * 2) + ebacc.reduce((a,b)=>a+b,0) + open.reduce((a,b)=>a+b,0);
-      const p8 = (total / 10).toFixed(2);
-      return { ...p, p8_score: parseFloat(p8), total_points: total };
-    });
-    res.json(calc);
+      ORDER BY c.last_name, c.first_name
+    `, [ay, yg, class_group || null]);
+    res.json(rows.map((p) => ({ ...p, academic_year: ay, ...attainment8(p.grades) })));
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 

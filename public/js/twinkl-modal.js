@@ -7,6 +7,12 @@
  *
  * onAttach receives: { id, entity_type, entity_id, provider, external_url, title, description, thumbnail_url, tags }
  */
+// 29 Dec 2026: asks as whoever is signed in; nothing under /api answers without it
+function twinklFetch(url, opts = {}) {
+  const t = sessionStorage.getItem('wrenToken') || sessionStorage.getItem('wren_token');
+  return fetch(url, { ...opts, headers: { ...(t ? { Authorization: 'Bearer ' + t } : {}), ...(opts.headers || {}) } });
+}
+
 class TwinklModal {
   constructor({ onAttach } = {}) {
     this.onAttach = onAttach || (() => {});
@@ -250,7 +256,7 @@ class TwinklModal {
 
   async _loadSettings() {
     try {
-      const data = await fetch('/api/twinkl/settings').then(r => r.json());
+      const data = await twinklFetch('/api/twinkl/settings').then(r => r.json());
       const el = document.getElementById('tw-settings-status');
       if (el) {
         el.innerHTML = data.configured
@@ -270,7 +276,7 @@ class TwinklModal {
     const container = document.getElementById('tw-results');
     container.innerHTML = '<div class="tw-empty">Searching Twinkl…</div>';
     try {
-      const data = await fetch(`/api/twinkl/search?${new URLSearchParams({ q })}`).then(r => r.json());
+      const data = await twinklFetch(`/api/twinkl/search?${new URLSearchParams({ q })}`).then(r => r.json());
       if (data.mode === 'fallback' || !data.results.length) {
         container.innerHTML = `<div class="tw-empty">${this._esc(data.message || 'No results found.')}<br><br>
           <button class="tw-search-btn" style="margin:0 auto"
@@ -344,7 +350,7 @@ class TwinklModal {
     preview.classList.add('visible');
 
     try {
-      const data = await fetch('/api/twinkl/resolve', {
+      const data = await twinklFetch('/api/twinkl/resolve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url }),
@@ -383,7 +389,7 @@ class TwinklModal {
       return;
     }
     try {
-      const row = await fetch('/api/twinkl/resources', {
+      const row = await twinklFetch('/api/twinkl/resources', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -406,7 +412,7 @@ class TwinklModal {
     const key = document.getElementById('tw-api-key-input').value.trim();
     if (!key) return;
     try {
-      await fetch('/api/twinkl/settings', {
+      await twinklFetch('/api/twinkl/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ api_key: key }),
@@ -423,7 +429,7 @@ class TwinklModal {
 
   async _clearApiKey() {
     if (!confirm('Remove Twinkl API key? You can still use URL paste mode.')) return;
-    await fetch('/api/twinkl/settings', { method: 'DELETE' });
+    await twinklFetch('/api/twinkl/settings', { method: 'DELETE' });
     await this._loadSettings();
   }
 
@@ -472,7 +478,7 @@ TwinklModal.renderAttached = function renderAttached(container, resources, onRem
   `).join('');
 
   if (onRemove) TwinklModal._removeAttached = async (id) => {
-    await fetch(`/api/twinkl/resources/${id}`, { method: 'DELETE' });
+    await twinklFetch(`/api/twinkl/resources/${id}`, { method: 'DELETE' });
     onRemove(id);
   };
 };

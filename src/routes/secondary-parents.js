@@ -7,6 +7,7 @@ const bcrypt   = require('bcryptjs');
 const crypto   = require('crypto');
 const { getPool } = require('../db/pool');
 const rateLimit = require('express-rate-limit');
+const { pupilClassIds } = require('../lib/pupil-classes');
 
 const loginLimiter = rateLimit({ windowMs:60000, max:10, standardHeaders:true, legacyHeaders:false });
 const schema = () => process.env.PG_SCHEMA || 'demo_secondary';
@@ -123,12 +124,12 @@ router.get('/parent/child', parentAuth, async (req, res) => {
       `SELECT c.*, attsum.sessions_possible, attsum.sessions_attended, attsum.pa_flag,
               (SELECT COUNT(*) FROM ${s}.behaviour_log b WHERE b.child_id=c.id AND b.behaviour_type='positive') as pos_count,
               (SELECT COUNT(*) FROM ${s}.behaviour_log b WHERE b.child_id=c.id AND b.behaviour_type!='positive') as neg_count,
-              (SELECT COUNT(*) FROM ${s}.homework h JOIN ${s}.classes cl ON cl.id=h.class_id
-               WHERE cl.year_group::text=REPLACE(c.year_group,'Year ','') AND h.is_published=true AND h.due_date>=CURRENT_DATE) as hw_due
+              (SELECT COUNT(*) FROM ${s}.homework h
+               WHERE h.class_id = ANY($2::int[]) AND h.is_published=true AND h.due_date>=CURRENT_DATE) as hw_due
        FROM ${s}.children c
        LEFT JOIN ${s}.attendance_summary attsum ON attsum.child_id=c.id
        WHERE c.id=$1`,
-      [req.parent.child_id]
+      [req.parent.child_id, await pupilClassIds(db, s, req.parent.child_id)]
     );
     const child = rows[0];
     if (!child) return res.status(404).json({ error: 'Child not found' });
@@ -143,20 +144,14 @@ router.get('/parent/timetable', parentAuth, async (req, res) => {
   try {
     const db = getPool();
     const s = schema();
-    const { rows: child } = await db.query(
-      `SELECT year_group, form_group, class_group FROM ${s}.children WHERE id=$1`, [req.parent.child_id]);
-    if (!child[0]) return res.status(404).json({ error: 'Not found' });
-    const p = child[0];
-
-    const yrNum = (p.year_group || '').replace('Year ', '').trim();
     const { rows: slots } = await db.query(
       `SELECT ts.*, cl.name as class_name, st.first_name||' '||st.last_name as teacher_name
        FROM ${s}.timetable_slots ts
        JOIN ${s}.classes cl ON cl.id = ts.class_id
        LEFT JOIN ${s}.staff st ON st.id = ts.teacher_id
-       WHERE (cl.code = ANY($1::text[]) OR cl.year_group::text = $2)
+       WHERE ts.class_id = ANY($1::int[])   -- the child's form and option groups, not the whole year
        ORDER BY ts.day_of_week, ts.period`,
-      [[p.form_group, p.class_group].filter(Boolean), yrNum]
+      [await pupilClassIds(db, s, req.parent.child_id)]
     );
     const { rows: periods } = await db.query(`SELECT * FROM ${s}.timetable_periods ORDER BY day_of_week, period_num`);
     res.json({ timetable: slots, periods });
@@ -201,21 +196,18 @@ router.get('/parent/homework', parentAuth, async (req, res) => {
   try {
     const db = getPool();
     const s = schema();
-    const { rows: child } = await db.query(`SELECT year_group FROM ${s}.children WHERE id=$1`, [req.parent.child_id]);
-    if (!child[0]) return res.status(404).json({ error: 'Not found' });
-    const yr = child[0].year_group?.replace('Year ','') || '';
-
     const { rows } = await db.query(
-      `SELECT h.*, cl.name as class_name, cl.year_group as hw_year,
+      `SELECT h.*, sj.name as subject, cl.name as class_name, cl.year_group as hw_year,
               st.first_name||' '||st.last_name as teacher_name,
               sub.submitted_at, sub.grade
        FROM ${s}.homework h
        JOIN ${s}.classes cl ON cl.id=h.class_id
+       LEFT JOIN ${s}.subjects sj ON sj.id=h.subject_id
        LEFT JOIN ${s}.staff st ON st.id=h.set_by_teacher_id
        LEFT JOIN ${s}.homework_submissions sub ON sub.homework_id=h.id AND sub.pupil_id=$1
-       WHERE h.is_published=true AND cl.year_group::text=$2
+       WHERE h.is_published=true AND h.class_id = ANY($2::int[])
        ORDER BY h.due_date ASC`,
-      [req.parent.child_id, yr]
+      [req.parent.child_id, await pupilClassIds(db, s, req.parent.child_id)]
     );
     res.json(rows);
   } catch(e) { res.status(500).json({ error: e.message }); }
@@ -310,7 +302,12 @@ router.post('/parent/messages', parentAuth, async (req, res) => {
   try {
     const db = getPool();
     const s = schema();
-    let tid = thread_id;
+    let tid = null;
+    if (thread_id) {   // 30 Dec 2026 (task 2457): only a conversation about the parent's own child. Any number used to be accepted.
+      const { rows: own } = await db.query(`SELECT id FROM ${s}.message_threads WHERE id=$1 AND child_id=$2`, [parseInt(thread_id, 10) || 0, req.parent.child_id]);
+      if (!own[0]) return res.status(404).json({ error: 'That conversation was not found.' });
+      tid = own[0].id;
+    }
     if (!tid) {
       const { rows } = await db.query(
         `INSERT INTO ${s}.message_threads (child_id, subject, created_at)

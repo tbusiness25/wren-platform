@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="wren-edition" content="secondary">
-<title>Progress 8 — Wren Secondary</title>
+<title>Attainment 8 — Wren Secondary</title>
 <link rel="stylesheet" href="/css/wren.css">
   <link rel="stylesheet" href="/css/wren-shell-v2.css">
 <script src="/icons/wren-icons.js?v=b146" defer></script>
@@ -55,8 +55,8 @@
 
   <div class="page-header">
     <div>
-      <div class="page-title">Progress 8 / Attainment 8</div>
-      <div class="page-subtitle">KS4 performance — Year 11 · 2025–26</div>
+      <div class="page-title">Attainment 8</div>
+      <div class="page-subtitle" id="p8-sub">Year 11, each pupil’s latest grade in each subject this year</div>
     </div>
     <div style="display:flex;gap:8px">
       <button class="btn btn-secondary" id="btn-export-csv">Export CSV</button>
@@ -68,6 +68,8 @@
   <div class="p8-hero" id="p8-hero">
     <div class="loading-state" style="grid-column:1/-1"><div class="spinner"></div></div>
   </div>
+
+  <p style="font-size:.8rem;color:var(--c-muted);margin:-14px 0 24px">Progress 8 is not shown. It compares each pupil with others who had the same Key Stage 2 results, and Wren does not hold those yet.</p>
 
   <!-- ── Grade distribution chart ── -->
   <div class="section-head">
@@ -132,6 +134,7 @@ document.addEventListener('wren:ready', init);
 
 const gradeToNum = g => {
   if (!g) return 0;
+  g = String(g).trim().replace(/^grade\s*/i, '');   // "Grade 5" is a 5
   if (/^\d/.test(g)) { const n = parseInt(g.split('-')[0]); return isNaN(n)?0:n; }
   const m = {'A*':9,'A':8,'B':7,'C':6,'D':5,'E':4,'F':3,'G':2,'U':1};
   return m[g.toUpperCase()] || 0;
@@ -139,82 +142,32 @@ const gradeToNum = g => {
 
 const numToColour = n => n>=7?'#22c55e':n>=5?'#4a9abf':n>=4?'#f59e0b':'#ef4444';
 
+let a8 = [];   // one line for each Year 11 pupil, added up on the server (src/lib/attainment8.js)
 async function init() {
   try {
-    const [y11, y10] = await Promise.all([
+    const [ks4, a] = await Promise.all([
       Wren.api('/api/assessments-secondary?key_stage=KS4').catch(() => []),
-      Wren.api('/api/assessments-secondary?year_group=Year+10').catch(() => []),
+      Wren.api('/api/assessments-secondary/progress8').catch(() => []),
     ]);
-    allData = [...(Array.isArray(y11)?y11:[]), ...(Array.isArray(y10)?y10:[])];
-
-    buildHero();
-    rebuildDist();
-    buildSubjectGrid();
-    buildTable();
-    populateSubjectFilter();
+    // only this school year, and only each pupil's latest grade in a subject, or every pupil counts once for each term
+    const latest = {}, rows = (Array.isArray(ks4) ? ks4 : []).filter(x => x.grade), year = rows.map(x => x.academic_year || '').sort().pop();
+    rows.filter(x => (x.academic_year || '') === year).forEach(x => { const k = x.child_id + '|' + x.subject, o = latest[k]; if (!o || String(x.created_at) > String(o.created_at) || (x.created_at === o.created_at && x.id > o.id)) latest[k] = x; });
+    allData = Object.values(latest); a8 = Array.isArray(a) ? a : [];
+    buildHero(); rebuildDist(); buildSubjectGrid(); buildTable(); populateSubjectFilter(); filterTable();
   } catch(e) {
     console.error(e);
   }
 }
 
 function buildHero() {
-  const y11 = allData.filter(a=>a.year_group==='Year 11'&&a.grade);
-  const grades = y11.map(a=>gradeToNum(a.grade)).filter(g=>g>0);
-  const avg = grades.length ? (grades.reduce((a,b)=>a+b,0)/grades.length) : null;
-  const att8 = avg ? avg.toFixed(1) : '—';
-
-  // P8 estimate: avg - national_avg(5.0), scaled
-  const p8Raw = avg ? avg - 5.0 : null;
-  const p8 = p8Raw !== null ? (p8Raw * 0.6).toFixed(2) : '—';
-  const p8Sign = p8 !== '—' && parseFloat(p8) >= 0 ? '+' : '';
-
-  // Basics
-  const pupils = [...new Set(y11.map(a=>a.child_id))];
-  const basics4 = pupils.filter(id=>{
-    const en = Math.max(...y11.filter(a=>a.child_id===id&&(a.subject==='English Language'||a.subject==='English Literature')).map(a=>gradeToNum(a.grade)),0);
-    const ma = Math.max(...y11.filter(a=>a.child_id===id&&a.subject==='Mathematics').map(a=>gradeToNum(a.grade)),0);
-    return en>=4&&ma>=4;
-  }).length;
-  const basics5 = pupils.filter(id=>{
-    const en = Math.max(...y11.filter(a=>a.child_id===id&&(a.subject==='English Language'||a.subject==='English Literature')).map(a=>gradeToNum(a.grade)),0);
-    const ma = Math.max(...y11.filter(a=>a.child_id===id&&a.subject==='Mathematics').map(a=>gradeToNum(a.grade)),0);
-    return en>=5&&ma>=5;
-  }).length;
-
-  const p8Colour = p8==='—'?'var(--c-muted)':parseFloat(p8)>=0?'#22c55e':'#ef4444';
-
-  document.getElementById('p8-hero').innerHTML = `
-    <div class="p8-tile">
-      <div class="pt-label">Progress 8</div>
-      <div class="pt-val" style="color:${p8Colour}">${p8==='—'?'—':p8Sign+p8}</div>
-      <div class="pt-bench">National avg: 0.00<br>Above = positive progress</div>
-    </div>
-    <div class="p8-tile">
-      <div class="pt-label">Attainment 8</div>
-      <div class="pt-val p8-neutral">${att8}</div>
-      <div class="pt-bench">National avg: 46.3<br>Scale: 0 – 90</div>
-    </div>
-    <div class="p8-tile">
-      <div class="pt-label">Basics Grade 4+</div>
-      <div class="pt-val p8-positive">${pupils.length?`${basics4}/${pupils.length}`:'—'}</div>
-      <div class="pt-bench">English & Maths<br>${pupils.length?Math.round(basics4/pupils.length*100)+'%':''}</div>
-    </div>
-    <div class="p8-tile">
-      <div class="pt-label">Basics Grade 5+</div>
-      <div class="pt-val p8-neutral">${pupils.length?`${basics5}/${pupils.length}`:'—'}</div>
-      <div class="pt-bench">English & Maths<br>${pupils.length?Math.round(basics5/pupils.length*100)+'%':''}</div>
-    </div>
-    <div class="p8-tile">
-      <div class="pt-label">Y11 Cohort</div>
-      <div class="pt-val" style="color:var(--c-text)">${pupils.length}</div>
-      <div class="pt-bench">Pupils with grades recorded</div>
-    </div>
-    <div class="p8-tile">
-      <div class="pt-label">Data Points</div>
-      <div class="pt-val" style="color:var(--c-text)">${y11.length}</div>
-      <div class="pt-bench">Grade entries this term</div>
-    </div>
-  `;
+  const n = a8.length, avg = n ? (a8.reduce((t, p) => t + p.attainment8, 0) / n).toFixed(1) : '—';
+  const both = g => a8.filter(p => p.english >= g && p.maths >= g).length, pct = x => n ? Math.round(x / n * 100) + '%' : '—';
+  const tile = (label, val, cls, note) => `<div class="p8-tile"><div class="pt-label">${label}</div><div class="pt-val ${cls}">${val}</div><div class="pt-bench">${note}</div></div>`;
+  document.getElementById('p8-hero').innerHTML =
+    tile('Attainment 8', avg, 'p8-neutral', 'Average out of 90') +
+    tile('English and maths, 4+', pct(both(4)), 'p8-positive', n ? `${both(4)} of ${n} pupils` : 'No grades yet') +
+    tile('English and maths, 5+', pct(both(5)), 'p8-neutral', n ? `${both(5)} of ${n} pupils` : 'No grades yet') +
+    tile('Year 11 pupils', n, '', n && a8[0].academic_year ? 'with a grade in ' + a8[0].academic_year.replace('-', ' to ') : 'with at least one grade this year');
 }
 
 function rebuildDist() {
@@ -307,7 +260,7 @@ function exportCSV() {
   const csv = rows.map(r=>r.map(c=>JSON.stringify(c||'')).join(',')).join('\n');
   const a = document.createElement('a');
   a.href = 'data:text/csv;charset=utf-8,'+encodeURIComponent(csv);
-  a.download = 'progress8-export.csv';
+  a.download = 'year-10-and-11-grades.csv';
   a.click();
 }
 </script>

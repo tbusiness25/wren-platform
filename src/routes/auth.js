@@ -397,7 +397,10 @@ router.post('/login', loginLimiter, loginIpLimiter, async (req, res) => {
     // No lock-out of existing managers: a narrow token good for nothing except
     // finishing enrolment (gated at editions/ladn/server-unified.js's two-factor
     // scope gate) replaces a full session, so PIN-only access never actually opens.
-    if (roleNeedsTotp && staffRow.totp_verified !== true && _portal !== 'learning') {
+    // 30 Dec 2026: a secondary school has ONE server for the office and the classrooms, so it has no 'admin' portal and nobody was ever asked to set the
+    // code up. Its sign-in page has that step. (A public demo of it needs WREN_TOTP_DISABLED=true.)
+    const _oneServer = process.env.WREN_EDITION === 'secondary';
+    if (roleNeedsTotp && staffRow.totp_verified !== true && (_portal !== 'learning' || _oneServer)) {
       const enrollToken = jwt.sign(
         { id: staffRow.id, role: staffRow.role, scope: 'totp_enroll_required' },
         process.env.JWT_SECRET,
@@ -515,6 +518,7 @@ router.post('/parent-login', loginLimiter, loginIpLimiter, async (req, res) => {
 
 // GET /me — return current user info
 router.get('/me', authenticate, async (req, res) => {
+  if (req.user.type === 'student' || req.user.role === 'parent') return res.status(404).json({ error: 'Not found' });   // their number is not a colleague's number
   try {
     const db = getPool();
     const { rows } = await db.query(

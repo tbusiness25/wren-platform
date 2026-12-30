@@ -766,6 +766,7 @@ router.post('/jobs/:id/commit', async (req, res) => {
       await client.query('BEGIN');
       result = await runImport(client, job, dataRows, headers);
       await client.query('COMMIT');
+      await require('../lib/attendance-pct').refreshAttendancePct(db);   // a school's old registers: the figure every page shows
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
       await db.query(

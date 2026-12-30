@@ -65,6 +65,7 @@ router.post('/', async (req, res) => {
       ON CONFLICT (child_id, date, session) DO UPDATE SET code=$4, notes=$5, recorded_by=$6
       RETURNING *
     `, [child_id, date, session, code, notes||null, req.user.id]);
+    await require('../lib/attendance-pct').refreshAttendancePct(db, [rows[0].child_id]);   // the figure every other page shows
     res.json(rows[0]);
   } catch(e) { res.status(500).json({ error: e.message }); }
 });

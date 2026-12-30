@@ -382,7 +382,7 @@ window.__wrenShellHeaders = function (token, extra) {
           { label: 'Homework',          href: '/homework.html' },
           { label: 'Curriculum',        href: '/curriculum.html' },
           { label: 'Exam entries',      href: '/exam-entries.html' },
-          { label: 'Progress 8',        href: '/progress8.html' },
+          { label: 'Attainment 8',        href: '/progress8.html' },
           { label: 'Destinations',      href: '/destinations.html' },
           { label: 'Options',           href: '/options.html' },
           { label: 'Wren Points',       href: '/points-class.html' },

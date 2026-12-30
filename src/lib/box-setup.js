@@ -123,6 +123,13 @@ async function save(db, step, b) {
     await set(db, 'remote_support', on ? 'on' : 'off'); await set(db, 'remote_support_server', on ? server : '');
     out.request = box.request('remote-support', { enabled: on, server_url: server, auth_key: b.auth_key, hours: b.hours });   // b781: the window closes itself (8 hours unless asked; most 72) and every opening is logged on the box
     out.note = on ? 'Saved. Support can reach this box until the time shown on this page, or until you switch this off here.' : 'Saved. Nobody outside the building can reach this box.';
+  } else if (step === 'ups') {   // b781: the UPS shutdown signal (no screen draws this yet; support or a later build does)
+    const mode = String(b.mode || '');
+    if (!['none', 'usb', 'network'].includes(mode)) throw bad('Choose no UPS, a UPS plugged into this box, or a UPS on the network.');
+    if (!box.hasHelper()) throw needsBox();
+    await set(db, 'ups_mode', mode);
+    out.request = box.request('ups', { mode, server: b.server, user: b.user, password: b.password });   // the password goes to the machine only
+    out.note = mode === 'none' ? 'Saved. No UPS signal.' : 'Saved. The box shuts itself down cleanly when the UPS battery is low.';
   } else if (step === 'scans') {
     const sched = String(b.schedule || '');
     if (!['weekly', 'monthly', 'off'].includes(sched)) throw bad('Choose weekly, monthly or off.');
@@ -139,4 +146,37 @@ function action(name) {
   return { ok: true, request: box.request(name, {}) };
 }
 
-module.exports = { STEPS, ACTIONS, state, save, action, recoveryKey, applyEmail, result: box.result };
+// b781 (task 1816): the wizard's "primary school" answer loads the empty primary-school database. The helper swaps it
+// in only while the box is empty and set-up is not finished (one transaction; on failure nothing changes). The few
+// settings the wizard has already written (name, time zone, steps done) live in the database that is swapped, so they
+// are read first and written back. Waits for the helper (up to 3 minutes) and says what happened.
+const KEEP_KEYS = ['setting_name', 'timezone', 'term_dates', 'setup_logo', 'setup_steps_done', 'setting_type', 'key_stages', 'email_mode', 'smtp_host', 'smtp_port', 'smtp_user',
+  'smtp_from', 'smtp_pass_enc', 'ai_mode', 'remote_support', 'remote_support_server', 'security_check_schedule'];
+async function loadSchoolSeed(db, kind) {
+  if (!box.hasHelper()) return { skipped: 'no_box_helper' };
+  const { rows: keep } = await db.query(`SELECT key, value FROM settings WHERE key = ANY($1) OR key LIKE 'box\\_%'`, [KEEP_KEYS]);
+  const id = box.request('school-seed', { kind });
+  const until = Date.now() + 180000;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 2000));
+    let r = null; try { r = box.result(id); } catch (_) { /* the app may be restarting */ }
+    if (r && typeof r.ok === 'boolean') {
+      if (!r.ok) throw bad(r.message || 'The school database could not be loaded.');
+      for (const k of keep) await set(db, k.key, k.value);
+      await set(db, 'school_seed_kind', kind);
+      // The database under the running app was replaced: restart so nothing cached from the old one lingers. The wizard has its answer first;
+      // Docker (restart: unless-stopped) starts the app again in a few seconds and the wizard page retries until it is back.
+      setTimeout(() => { console.log('[box-setup] primary-school database loaded: restarting to pick it up'); process.exit(0); }, 1500).unref();
+      return { ok: true, message: r.message, restarting: true };
+    }
+  }
+  throw bad('The box did not answer in time. Try again in a minute.');
+}
+// call from a wizard step that has just learned the school type
+async function maybeLoadPrimarySeed(db, settingType) {
+  if (settingType !== 'primary' || !box.hasHelper()) return null;
+  if (await get(db, 'school_seed_kind')) return null;
+  return loadSchoolSeed(db, 'primary');
+}
+
+module.exports = { STEPS, ACTIONS, state, save, action, recoveryKey, applyEmail, loadSchoolSeed, maybeLoadPrimarySeed, result: box.result };

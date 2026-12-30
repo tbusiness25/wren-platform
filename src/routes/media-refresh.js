@@ -11,7 +11,7 @@ router.use(authenticate);
 router.post('/refresh', express.json({ limit: '32kb' }), (req, res) => {
   const list = Array.isArray(req.body && req.body.urls) ? req.body.urls.slice(0, 40) : [];
   const uid = req.user && req.user.id != null ? req.user.id : null;
-  const portal = req._portal || '';
+  const portal = req._portal || 'learning';   // a server with one address signs as this (src/lib/media-answers.js)
   if (uid == null || !portal) return res.status(401).json({ error: 'Unauthorised' });
   const out = {};
   for (const u of list) out[u] = typeof u === 'string' ? mediaUrl.refresh(u, { uid, portal }) : null;

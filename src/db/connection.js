@@ -39,6 +39,8 @@
  * a claim into something the process checks at boot.
  */
 
+try { require('../lib/pg-dates'); } catch (_) { /* a tool that only wants the names of things may run without pg */ }   // 30 Dec 2026: a day is a day, whatever the clock
+
 const LADN_SCHEMA = 'ladn';
 
 function resolveConnection(overrides = {}) {

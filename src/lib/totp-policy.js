@@ -4,7 +4,7 @@
 // PIN sign-in (src/routes/auth.js) read Roost → Security's setting (settings.security_totp_roles),
 // while Google SSO and Wren ID each had a hard-coded copy of the default list, and Login health a
 // third. Change the setting and two of the four doors ignored it. All four read this now.
-const DEFAULT_TOTP_ROLES = ['manager', 'deputy_manager', 'admin', 'it_support'];
+const DEFAULT_TOTP_ROLES = ['manager', 'deputy_manager', 'admin', 'it_support', 'headteacher'];   // a stored 'headteacher' has a manager's rights (middleware/auth.js)
 
 /** The roles that must use 2FA on HR and Roost: the Roost → Security setting, else the default. */
 async function getTotpRoles(db) {

@@ -6,6 +6,7 @@ const jwt      = require('jsonwebtoken');
 const bcrypt   = require('bcryptjs');
 const { getPool } = require('../db/pool');
 const authenticate = require('../middleware/auth');
+const { pupilClassIds } = require('../lib/pupil-classes');
 
 const schema = () => process.env.PG_SCHEMA || 'demo_secondary';
 
@@ -22,7 +23,10 @@ function studentAuth(req, res, next) {
 }
 
 // ── POST /student-login ────────────────────────────────────────────────────
-router.post('/student-login', async (req, res) => {
+// 30 Dec 2026: ten tries at one pupil's PIN in five minutes. Counted by username, not by address: a whole class signs in from the school's one address.
+const pinLimiter = require('express-rate-limit')({ windowMs: 5 * 60000, max: 10, standardHeaders: true, legacyHeaders: false, skipSuccessfulRequests: true,
+  keyGenerator: (req) => 'pupil:' + String((req.body || {}).username || '').toLowerCase().trim(), message: { error: 'Too many tries. Wait five minutes, or ask your form tutor.' } });
+router.post('/student-login', pinLimiter, async (req, res) => {
   const { username, pin } = req.body;
   if (!username || !pin) return res.status(400).json({ error: 'username and pin required' });
   try {
@@ -94,18 +98,16 @@ router.get('/student/timetable', studentAuth, async (req, res) => {
     const pupil = rows[0];
     if (!pupil) return res.status(404).json({ error: 'Not found' });
 
-    // Match form group exactly, plus all subject classes in the same year group
-    const yrNum = (pupil.year_group || '').replace('Year ', '').trim();
     const { rows: slots } = await db.query(
       `SELECT ts.*, cl.name as class_name, cl.code as class_code,
               st.first_name||' '||st.last_name as teacher_name
        FROM ${s}.timetable_slots ts
        JOIN ${s}.classes cl ON cl.id = ts.class_id
        LEFT JOIN ${s}.staff st ON st.id = ts.teacher_id
-       WHERE (cl.code = $1 OR cl.year_group::text = $2)
+       WHERE ts.class_id = ANY($1::int[])   -- their form and their option groups, not the whole year
          AND ts.period BETWEEN 1 AND 8
        ORDER BY ts.day_of_week, ts.period`,
-      [pupil.form_group || pupil.class_group || '', yrNum]
+      [await pupilClassIds(db, s, pupil.id)]
     );
 
     const { rows: periods } = await db.query(
@@ -121,24 +123,20 @@ router.get('/student/homework', studentAuth, async (req, res) => {
   try {
     const db = getPool();
     const s = schema();
-    const { rows: pupil } = await db.query(
-      `SELECT year_group, class_group, form_group FROM ${s}.children WHERE id=$1`, [req.student.child_id]);
-    if (!pupil[0]) return res.status(404).json({ error: 'Not found' });
-
-    const p = pupil[0];
     const { rows: hw } = await db.query(
-      `SELECT h.*,
+      `SELECT h.*, sj.name as subject,
               cl.name as class_name, cl.code as class_code, cl.year_group as hw_year,
               st.first_name||' '||st.last_name as teacher_name,
               sub.submitted_at, sub.grade, sub.teacher_feedback
        FROM ${s}.homework h
        JOIN ${s}.classes cl ON cl.id = h.class_id
+       LEFT JOIN ${s}.subjects sj ON sj.id = h.subject_id
        LEFT JOIN ${s}.staff st ON st.id = h.set_by_teacher_id
        LEFT JOIN ${s}.homework_submissions sub ON sub.homework_id=h.id AND sub.pupil_id=$1
        WHERE h.is_published = true
-         AND cl.year_group::text = $2
+         AND h.class_id = ANY($2::int[])
        ORDER BY h.due_date ASC`,
-      [req.student.child_id, p.year_group?.replace('Year ', '') || '']
+      [req.student.child_id, await pupilClassIds(db, s, req.student.child_id)]
     );
     res.json(hw);
   } catch(e) { res.status(500).json({ error: e.message }); }
@@ -150,6 +148,10 @@ router.post('/student/homework/:id/submit', studentAuth, async (req, res) => {
   try {
     const db = getPool();
     const s = schema();
+    // 30 Dec 2026: only homework set for this pupil. The number came from the page, and any homework in the school was accepted.
+    const { rows: theirs } = await db.query(`SELECT 1 FROM ${s}.homework WHERE id=$1 AND is_published AND class_id = ANY($2::int[])`,
+      [parseInt(req.params.id, 10) || 0, await pupilClassIds(db, s, req.student.child_id)]);
+    if (!theirs[0]) return res.status(404).json({ error: 'That homework is not one of yours.' });
     const { rows } = await db.query(
       `INSERT INTO ${s}.homework_submissions (homework_id, pupil_id, submitted_at, content)
        VALUES ($1,$2,NOW(),$3)
@@ -315,12 +317,29 @@ router.get('/option-choices', authenticate, async (req, res) => {
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
+// The blocks a year chooses from, with the subjects in each. A school that has set none up gets four blocks with every subject taught in Key Stage 4.
+router.get('/option-blocks', authenticate, async (req, res) => {
+  try {
+    const db = getPool(), s = schema(), year = parseInt(req.query.year, 10) || 9;
+    const { rows } = await db.query(
+      `SELECT b.id, regexp_replace(b.label, '^Block\\s+', '') AS block, array_agg(sj.name ORDER BY sj.name) AS subjects
+         FROM ${s}.option_blocks b JOIN ${s}.subjects sj ON sj.id = ANY(b.subject_ids) WHERE b.year_group=$1 GROUP BY b.id ORDER BY 2`, [year]);
+    if (rows.length) return res.json(rows);
+    const { rows: all } = await db.query(`SELECT name FROM ${s}.subjects WHERE 4 = ANY(key_stages) AND COALESCE(curriculum_area,'') <> 'core' ORDER BY name`);
+    res.json(['A', 'B', 'C', 'D'].map((block) => ({ block, subjects: all.map((x) => x.name) })));
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
 router.post('/option-choices', authenticate, async (req, res) => {
   const { child_id, block, subject, confirmed } = req.body;
   if (!child_id || !block || !subject) return res.status(400).json({ error: 'child_id, block, subject required' });
   try {
     const db = getPool();
     const s = schema();
+    // 30 Dec 2026: one subject in each block. A second choice used to be added beside the first, so the pupil had both.
+    const { rows: changed } = await db.query(
+      `UPDATE ${s}.pupil_option_choices SET subject=$3, confirmed=$4 WHERE child_id=$1 AND block=$2 RETURNING *`, [child_id, block, subject, confirmed||false]);
+    if (changed[0]) return res.json(changed[0]);
     const { rows } = await db.query(
       `INSERT INTO ${s}.pupil_option_choices (child_id, block, subject, confirmed)
        VALUES ($1,$2,$3,$4) RETURNING *`,

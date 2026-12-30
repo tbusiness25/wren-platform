@@ -33,7 +33,7 @@
     <button class="tab-btn active" id="tab-ks3" onclick="showTab('ks3')">KS3</button>
     <button class="tab-btn" id="tab-ks4" onclick="showTab('ks4')">KS4 / GCSE</button>
     <button class="tab-btn" id="tab-ks5" onclick="showTab('ks5')">KS5 / A Level</button>
-    <button class="tab-btn" id="tab-p8" onclick="showTab('p8')">Progress 8</button>
+    <button class="tab-btn" id="tab-p8" onclick="showTab('p8')">Attainment 8</button>
     <button class="tab-btn" id="tab-overview" onclick="showTab('overview')">Overview</button>
   </div>
 
@@ -65,9 +65,9 @@
       <div class="form-group" style="margin:0"><label class="form-label">Year 11 Form</label>
         <select class="form-control" id="p8-class" style="width:150px"><option value="">All Year 11</option></select>
       </div>
-      <div style="margin-top:20px"><button class="btn btn-primary" onclick="loadP8()">Calculate Progress 8</button></div>
+      <div style="margin-top:20px"><button class="btn btn-primary" onclick="loadP8()">Work out Attainment 8</button></div>
     </div>
-    <div id="p8-area"><div class="empty-state">Progress 8 uses GCSE-type assessments for Year 11 pupils. Record assessments with type "gcse" to see results here.</div></div>
+    <div id="p8-area"><div class="empty-state">Attainment 8 for Year 11, from each pupil’s latest grade in each subject. Progress 8 is not shown. It compares each pupil with others who had the same Key Stage 2 results, and Wren does not hold those yet.</div></div>
   </div>
   <div id="pane-overview" style="display:none"><div id="overview-area"><div class="loading-state"><div class="spinner"></div><span>Loading...</span></div></div></div>
 </div>
@@ -125,6 +125,10 @@ let allAssessments=[];
 let allChildren=[];
 let currentTab='ks3';
 document.addEventListener('wren:ready', () => { WrenTerms.years('filter-ay', 2, 0); init(); });
+fetch('/api/subjects',{headers:{Authorization:'Bearer '+(sessionStorage.getItem('wren_token')||sessionStorage.getItem('wrenToken'))}}).then(r=>r.json()).then(l=>{   // the school's own subjects, in place of the nine typed in here
+  const names=(Array.isArray(l)?l:[]).map(x=>x.name).filter(Boolean); if(!names.length) return;
+  const opts=names.map(n=>`<option value="${n}">${n}</option>`).join(''); document.getElementById('new-subject').innerHTML=opts; document.getElementById('filter-subject').innerHTML='<option value="">All Subjects</option>'+opts;
+}).catch(()=>{});
 async function init(){await loadChildren();await loadAssessments();}
 
 async function loadChildren(){
@@ -138,7 +142,7 @@ async function loadChildren(){
     });
     document.getElementById('new-child-id').innerHTML='<option value="">Select pupil...</option>'+
       allChildren.sort((a,b)=>a.last_name.localeCompare(b.last_name))
-        .map(c=>`<option value="${c.id}">${c.last_name}, ${c.first_name} (Yr${c.year_group||'?'})</option>`).join('');
+        .map(c=>`<option value="${c.id}">${c.last_name}, ${c.first_name} (${c.year_group||'?'})</option>`).join('');
   }catch(e){}
 }
 
@@ -183,7 +187,7 @@ function gradeBadge(g){
 }
 
 function renderKS(areaId,years){
-  const data=allAssessments.filter(a=>years.includes(String(a.year_group)));
+  const data=allAssessments.filter(a=>years.includes(String(a.year_group||'').replace(/^Year\s*/i,'')));
   const area=document.getElementById(areaId);
   if(!data.length){area.innerHTML='<div class="empty-state">No assessment data for this key stage</div>';return;}
   area.innerHTML='<div class="table-wrapper"><table class="data-table"><thead><tr><th>Name</th><th>Form</th><th>Year</th><th>Subject</th><th>Term</th><th>Grade</th><th>Score</th><th>Type</th><th>Assessed By</th></tr></thead><tbody>'+
@@ -215,11 +219,11 @@ async function loadP8(){
     const res=await fetch(url,{headers:{Authorization:'Bearer '+sessionStorage.getItem('wren_token')}});
     const rows=await res.json();
     const area=document.getElementById('p8-area');
-    if(!rows.length){area.innerHTML='<div class="empty-state">No Year 11 GCSE data found</div>';return;}
-    const avg=(rows.reduce((s,r)=>s+r.p8_score,0)/rows.length).toFixed(2);
-    area.innerHTML=`<div class="card" style="padding:12px 16px;margin-bottom:16px;border-left:4px solid #2563eb"><strong>School Progress 8 Score: <span class="${parseFloat(avg)>=0?'p8-pos':'p8-neg'}">${avg}</span></strong> (${rows.length} pupils)</div>`+
-      '<div class="table-wrapper"><table class="data-table"><thead><tr><th>Name</th><th>Form</th><th>P8 Score</th><th>Total Points</th></tr></thead><tbody>'+
-      rows.map(r=>`<tr><td><strong>${r.first_name} ${r.last_name}</strong></td><td>${r.class_group||'—'}</td><td class="${r.p8_score>=0?'p8-pos':'p8-neg'}">${r.p8_score}</td><td>${r.total_points}</td></tr>`).join('')+
+    if(!rows.length){area.innerHTML='<div class="empty-state">No Year 11 grades found</div>';return;}
+    const avg=(rows.reduce((t,r)=>t+r.attainment8,0)/rows.length).toFixed(1);
+    area.innerHTML=`<div class="card" style="padding:12px 16px;margin-bottom:16px;border-left:4px solid #2563eb"><strong>Average Attainment 8: ${avg}</strong> out of 90 (${rows.length} pupils)</div>`+
+      '<div class="table-wrapper"><table class="data-table"><thead><tr><th>Name</th><th>Form</th><th>Attainment 8</th><th>English</th><th>Maths</th></tr></thead><tbody>'+
+      rows.map(r=>`<tr><td><strong>${r.first_name} ${r.last_name}</strong></td><td>${r.class_group||'—'}</td><td>${r.attainment8}</td><td>${r.english||'—'}</td><td>${r.maths||'—'}</td></tr>`).join('')+
       '</tbody></table></div>';
   }catch(e){document.getElementById('p8-area').innerHTML='<div class="empty-state">Failed to load</div>';}
 }

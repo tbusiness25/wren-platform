@@ -96,8 +96,8 @@
   function _roomClass(room) {
     if (!room) return '';
     const r = room.toLowerCase();
-    if (r.includes('baby')) return 'baby-room';
-    if (r.includes('pre') || r.includes('preschool')) return 'pre-school';
+    if (/\bbab(y|ies)/.test(r)) return 'baby-room';
+    if (/\bpre/.test(r)) return 'pre-school';   // the start of a word: Ospreys is a class, not a Pre-school
     return '';
   }
   function _calcAge(dob) {
@@ -127,6 +127,23 @@
     });
   }
 
+  // A school has classes, not a Baby Room and a Pre-school. If nobody is in either, the two buttons give way to the rooms and
+  // classes children are really in: buttons for a few, one list for many. A nursery's own page doesn't change.
+  function _roomChips() {
+    const yr = n => /nursery/i.test(n) ? -1 : /reception/i.test(n) ? 0 : +(/year\s*(\d+)/i.exec(n) || [0, 99])[1];   // youngest class first
+    const names = [...new Set(_all.map(c => c.room_name).filter(Boolean))].sort((a, b) => yr(a) - yr(b) || a.localeCompare(b, 'en', { numeric: true }));
+    const bar = document.getElementById('ch-filter-chips'); if (!bar || !names.length || names.some(n => _roomClass(n))) return;
+    const old = bar.querySelectorAll('[data-filter="baby-room"], [data-filter="pre-school"]'); if (!old.length) return; let at = old[0];
+    if (names.length <= 5) names.forEach(n => { const b = document.createElement('button'); b.className = 'v2-chip'; b.dataset.filter = 'room:' + n; b.textContent = n; bar.insertBefore(b, at); });
+    else {
+      const sel = document.createElement('select'); sel.className = 'v2-sort-select'; sel.setAttribute('aria-label', 'Class');
+      sel.add(new Option('Every class', '')); names.forEach(n => sel.add(new Option(n, 'room:' + n))); bar.insertBefore(sel, at);
+      sel.addEventListener('change', () => { _activeFilter = sel.value; bar.querySelectorAll('.v2-chip').forEach(c => c.classList.toggle('active', !sel.value && c.dataset.filter === '')); _onSearchInput(); });
+      bar.addEventListener('click', e => { if (e.target.closest('.v2-chip')) sel.value = ''; });
+    }
+    old.forEach(x => x.remove());
+  }
+
   // Chip filters only — pulled out of _filter() so the same predicate can run
   // over either the full preloaded _all (local browse) or a server search's
   // results (b337), without duplicating the room/SEN/EAL/funded/PP/EHCP rules.
@@ -135,6 +152,7 @@
     if (_activeFilter === 'upcoming')   return _isUpcoming(c);
     if (_activeFilter === 'baby-room')  return rc === 'baby-room';
     if (_activeFilter === 'pre-school') return rc === 'pre-school';
+    if (_activeFilter.startsWith('room:')) return (c.room_name || '') === _activeFilter.slice(5);
     if (_activeFilter === 'sen')        return c.is_on_sen_register || c.send_needs;
     if (_activeFilter === 'eal')        return c.eal || (c.home_language && c.home_language.toLowerCase() !== 'english');
     if (_activeFilter === 'funded')     return parseFloat(c.current_funded_hours||0) > 0; // b324 — this term's child_funding, not the unused children.funded_hours
@@ -647,6 +665,7 @@
       _all = Array.isArray(data) ? data : (data.children || []);
       _missingMap = missing && typeof missing === 'object' ? missing : {};
       console.log(`[Wren] children: ${_all.length} rows in ${(performance.now()-t0).toFixed(0)}ms`);
+      _roomChips();
       _filter();
 
       const isMgr = Wren.user && ['manager','deputy_manager','admin'].includes(Wren.user.role);

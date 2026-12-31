@@ -5,7 +5,9 @@ const router         = express.Router();
 const { getPool }    = require('../db/pool');
 const authenticate   = require('../middleware/auth');
 const { requireRole } = require('../middleware/auth');
-const fetClient      = require('../lib/fet-client');
+const jobs           = require('../lib/timetabler/jobs');        // 30 Dec 2026: Wren's own timetabler, inside Wren. It used to need a separate service that most installs never had
+const { fromWren }   = require('../lib/timetabler/from-wren');
+const { accept, putBack } = require('../lib/timetabler/accept');
 
 const schema = () => process.env.PG_SCHEMA || 'demo_secondary';
 const db     = () => getPool();
@@ -37,10 +39,10 @@ async function ensureSchema() {
       day_of_week INTEGER NOT NULL,
       period_num INTEGER NOT NULL,
       year_group INTEGER,
-      subject_id INTEGER,
+      subject_id VARCHAR(60),
       class_id INTEGER,
-      teacher_id INTEGER,
-      room_id INTEGER,
+      teacher_id VARCHAR(60),
+      room_id VARCHAR(60),
       teacher_name VARCHAR(100),
       subject_name VARCHAR(100),
       room_code VARCHAR(20),
@@ -50,15 +52,21 @@ async function ensureSchema() {
       notes TEXT
     )
   `);
+  await db().query(`ALTER TABLE ${s}.timetable_drafts ADD COLUMN IF NOT EXISTS undo JSONB`);   // the timetable that was there before this one was accepted
+  // The timetabler's own ids are words as well as numbers ("t1767140000000"). Databases made from the nursery structure have whole numbers here, and nothing could be saved. Every number is still right as words.
+  const { rows: narrow } = await db().query(`SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name='timetable_draft_activities' AND column_name IN ('subject_id','teacher_id','room_id') AND data_type='integer'`, [s]);
+  for (const { column_name: c } of narrow) await db().query(`ALTER TABLE ${s}.timetable_draft_activities ALTER COLUMN ${c} TYPE VARCHAR(60) USING ${c}::text`);
 }
 
 // Run migration on startup (safe — IF NOT EXISTS)
 db().query('SELECT 1').then(() => ensureSchema()).catch(() => {});
 
-// ── Telegram notification ─────────────────────────────────────────────────────
+// ── Fill the wizard in from what the school already has ───────────────────────
 
-// login-20261023: through the one Telegram sender (src/lib/notifications.js), which carries the dev guard.
-function notify(msg) { require('../lib/notifications').sendTelegramNow({ text: msg, parse_mode: null }); }
+router.get('/from-wren', requireRole('manager', 'deputy_manager', 'headteacher', 'deputy_headteacher'), async (req, res) => {
+  try { res.json(await fromWren(db(), schema())); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
 
 // ── Drafts CRUD ───────────────────────────────────────────────────────────────
 
@@ -136,65 +144,35 @@ router.post('/drafts/:id/generate', requireRole('manager', 'deputy_manager', 'he
 
     const state = draft.state || {};
 
-    // Build FET input from wizard state
-    const fetInput = {
-      school_name: draft.name,
+    // What the school typed, as it is: teachers' subjects, days away, limits, blocks and doubles all count. Days away with no week number mean every week.
+    const input = {
       calendar:    state.calendar || { weeks: 1, days: 5, periods_per_day: 6 },
-      teachers:    (state.teachers || []).map(t => ({
-        id:            t.id,
-        name:          t.name,
-        teacher_name:  t.name,
-        unavailable:   (t.unavailable || []).map(([d, p]) => [1, d, p]),
-        max_periods_day:  t.max_periods_day  || 6,
-        max_periods_week: t.max_periods_week || 30,
-      })),
-      subjects: state.subjects || [],
-      rooms:    (state.rooms || []).map(r => ({
-        ...r,
-        unavailable: (r.unavailable || []).map(([d, p]) => [1, d, p]),
-      })),
-      activities:  (state.activities || []).map(a => ({
-        id:           a.id,
-        subject_id:   a.subject_id,
-        subject_name: a.subject_name,
-        subject_code: a.subject_code,
-        year_group:   a.year_group,
-        set_num:      a.set_num,
-        teacher_id:   a.teacher_id,
-        teacher_name: a.teacher_name,
-        class_id:     a.class_id,
-        pupil_count:  a.pupil_count,
-        periods_week: a.periods_week,
-      })),
+      teachers:    (state.teachers || []).filter(t => (t.name || '').trim()),
+      subjects:    state.subjects || [],
+      rooms:       (state.rooms || []).filter(r => (r.name || r.code || '').trim()),
+      activities:  state.activities || [],
       constraints: [
         ...(state.constraints   || []),
         ...(state.nlConstraints || []),
       ],
     };
+    const lessons = input.activities.reduce((n, a) => n + (+a.periods_week || 0), 0) * (+input.calendar.weeks || 1);
+    if (!lessons) return res.status(400).json({ error: 'There are no classes to place yet. Fill in step 6 first.' });
+    if (lessons > 8000) return res.status(400).json({ error: 'That is more than 8,000 lessons. Please check the lessons a week in step 6.' });
 
-    // Cancel previous job if any
-    if (draft.job_id) {
-      fetClient.cancelJob(draft.job_id).catch(() => {});
-    }
+    // Stop the last try, if it is still going
+    if (draft.job_id) jobs.cancelJob(draft.job_id);
 
     // Clear any previous draft activities
     await db().query(`DELETE FROM ${s}.timetable_draft_activities WHERE draft_id=$1`, [draftId]);
 
-    // Start FET job
-    let jobData;
-    try {
-      jobData = await fetClient.solve(fetInput);
-    } catch (e) {
-      return res.status(502).json({ error: 'FET service error: ' + e.message });
-    }
+    const jobData = jobs.solve(input);
 
     // Mark draft as generating
     await db().query(
       `UPDATE ${s}.timetable_drafts SET status='generating', job_id=$1, updated_at=NOW() WHERE id=$2`,
       [jobData.job_id, draftId]
     );
-
-    notify(`Timetable generation started (draft: "${draft.name}")`);
 
     res.json({ job_id: jobData.job_id, status: 'generating' });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -216,17 +194,15 @@ router.get('/drafts/:id/status', requireRole('manager', 'deputy_manager', 'headt
       return res.json({ status: draft.status, result: draft.result });
     }
 
-    // Poll FET service
-    let jobData;
-    try {
-      jobData = await fetClient.getJob(draft.job_id);
-    } catch (e) {
-      return res.json({ status: draft.status, polling_error: e.message });
+    const jobData = jobs.getJob(draft.job_id);
+    if (!jobData) {                                             // Wren was restarted while it was working: nothing is lost but the try itself
+      await db().query(`UPDATE ${s}.timetable_drafts SET status='draft', job_id=NULL, updated_at=NOW() WHERE id=$1`, [draftId]);
+      return res.json({ status: 'draft', message: 'Wren was restarted before the timetable was finished. Your draft is safe. Please press Make the timetable again.' });
     }
 
-    // Job still running
-    if (jobData.status === 'running') {
-      return res.json({ status: 'generating', job_id: draft.job_id });
+    // Still going
+    if (jobData.status === 'running' || jobData.status === 'waiting') {
+      return res.json({ status: 'generating', job_id: draft.job_id, progress: jobData.progress, waiting: jobData.status === 'waiting' });
     }
 
     // Job finished — persist result
@@ -239,22 +215,26 @@ router.get('/drafts/:id/status', requireRole('manager', 'deputy_manager', 'headt
       [newStatus, JSON.stringify(jobData.result || null), draftId]
     );
 
-    if (jobData.status === 'done' && jobData.result?.assignments) {
-      const acts = jobData.result.assignments;
-      for (const a of acts) {
-        await db().query(`
-          INSERT INTO ${s}.timetable_draft_activities
-            (draft_id, week_pattern, day_of_week, period_num,
-             year_group, subject_id, teacher_id, room_id,
-             teacher_name, subject_name, room_code, set_num, pupil_count)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-        `, [
-          draftId, a.week_pattern, a.day_of_week, a.period_num,
-          a.year_group, a.subject_id, a.teacher_id, a.room_id,
-          a.teacher_name, a.subject_name, a.room_code, a.set_num, a.pupil_count,
-        ]);
-      }
-      notify(`Timetable generated for draft "${draft.name}" — ${acts.length} periods scheduled. Open Wren to review and accept.`);
+    // 2026-11-11: an infeasible run keeps what it DID place (partial_assignments), so the school
+    // sees the timetable minus the listed leftovers and finishes those by hand. It used to show
+    // nothing at all. One batched INSERT instead of one round-trip per lesson.
+    const placed = jobData.status === 'done' ? jobData.result?.assignments
+                 : jobData.status === 'infeasible' ? jobData.result?.partial_assignments : null;
+    if (Array.isArray(placed) && placed.length) {
+      const col = (f) => placed.map(f);
+      await db().query(`DELETE FROM ${s}.timetable_draft_activities WHERE draft_id=$1`, [draftId]);
+      await db().query(`
+        INSERT INTO ${s}.timetable_draft_activities
+          (draft_id, week_pattern, day_of_week, period_num,
+           year_group, subject_id, teacher_id, room_id,
+           teacher_name, subject_name, room_code, set_num, pupil_count)
+        SELECT $1, * FROM unnest($2::int[], $3::int[], $4::int[], $5::int[], $6::text[], $7::text[], $8::text[],
+                                 $9::text[], $10::text[], $11::text[], $12::int[], $13::int[])
+      `, [draftId, col(a => a.week_pattern), col(a => a.day_of_week), col(a => a.period_num),
+          col(a => (a.year_group == null || isNaN(Number(a.year_group))) ? null : Number(a.year_group)), col(a => a.subject_id == null ? null : String(a.subject_id)),
+          col(a => a.teacher_id == null ? null : String(a.teacher_id)), col(a => a.room_id == null ? null : String(a.room_id)),
+          col(a => a.teacher_name || null), col(a => a.subject_name || null), col(a => a.room_code || null),
+          col(a => (a.set_num == null || isNaN(Number(a.set_num))) ? null : Number(a.set_num)), col(a => a.pupil_count == null ? null : Number(a.pupil_count))]);
     }
 
     res.json({ status: newStatus, result: jobData.result });
@@ -269,9 +249,7 @@ router.post('/drafts/:id/cancel', requireRole('manager', 'deputy_manager', 'head
   try {
     const { rows } = await db().query(`SELECT job_id FROM ${s}.timetable_drafts WHERE id=$1`, [draftId]);
     if (!rows[0]) return res.status(404).json({ error: 'Draft not found' });
-    if (rows[0].job_id) {
-      await fetClient.cancelJob(rows[0].job_id).catch(() => {});
-    }
+    if (rows[0].job_id) jobs.cancelJob(rows[0].job_id);
     await db().query(
       `UPDATE ${s}.timetable_drafts SET status='draft', job_id=NULL, updated_at=NOW() WHERE id=$1`,
       [draftId]
@@ -295,107 +273,38 @@ router.get('/drafts/:id/activities', requireRole('manager', 'deputy_manager', 'h
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ── Accept draft → write to live timetable ───────────────────────────────────
+// ── Accept: this draft becomes the school's timetable ─────────────────────────
+// 30 Dec 2026: pupils, parents and class pages now get it too (they read timetable_slots, which this never wrote), and the old one can be put back.
 
-router.post('/drafts/:id/accept', requireRole('manager', 'deputy_manager', 'headteacher', 'deputy_headteacher'), async (req, res) => {
-  const s = schema();
-  const draftId = req.params.id;
-
+const inOneGo = (work) => async (req, res) => {
   const client = await db().connect();
   try {
     await client.query('BEGIN');
-
-    const dr = await client.query(`SELECT * FROM ${s}.timetable_drafts WHERE id=$1 AND status='generated'`, [draftId]);
-    if (!dr.rows[0]) return res.status(404).json({ error: 'Draft not found or not generated' });
-    const draft = dr.rows[0];
-    const state = draft.state || {};
-
-    // Upsert timetable_periods from wizard step 1
-    const periodTimes = state.calendar?.period_times || [];
-    const weeks = state.calendar?.weeks || 1;
-    for (let w = 1; w <= weeks; w++) {
-      for (const pt of periodTimes) {
-        await client.query(`
-          INSERT INTO ${s}.timetable_periods (week_pattern, day_of_week, period_num, label, start_time, end_time)
-          SELECT $1, d, $2, $3, $4, $5
-          FROM generate_series(1,5) d
-          ON CONFLICT DO NOTHING
-        `, [w, pt.period, `P${pt.period}`, pt.start, pt.end]);
-      }
-    }
-
-    const batchId = require('crypto').randomUUID();
-
-    // Clear existing generated timetable (same source_kind) if requested
-    if (req.body.clear_existing) {
-      await client.query(`DELETE FROM ${s}.timetable_activities WHERE source_kind='generated'`);
-    }
-
-    // Copy draft activities → timetable_activities (resolve names → DB integer IDs where possible)
-    const { rows: drafted } = await client.query(
-      `SELECT * FROM ${s}.timetable_draft_activities WHERE draft_id=$1`, [draftId]);
-
-    let inserted = 0;
-    for (const da of drafted) {
-      const pRes = await client.query(
-        `SELECT id FROM ${s}.timetable_periods WHERE week_pattern=$1 AND day_of_week=$2 AND period_num=$3 LIMIT 1`,
-        [da.week_pattern, da.day_of_week, da.period_num]
-      );
-      const periodId = pRes.rows[0]?.id ?? null;
-
-      // Resolve subject by name (wizard may use string IDs like "s1" — look up by name)
-      let subjectId = null;
-      if (da.subject_name) {
-        const sRes = await client.query(
-          `SELECT id FROM ${s}.subjects WHERE lower(name)=lower($1) LIMIT 1`, [da.subject_name]);
-        subjectId = sRes.rows[0]?.id ?? null;
-      }
-
-      // Resolve teacher by full name
-      let teacherId = null;
-      if (da.teacher_name) {
-        const tRes = await client.query(
-          `SELECT id FROM ${s}.staff WHERE lower(first_name||' '||last_name)=lower($1) AND is_active=true LIMIT 1`,
-          [da.teacher_name]);
-        teacherId = tRes.rows[0]?.id ?? null;
-      }
-
-      // Resolve room by code or name
-      let roomId = null;
-      if (da.room_code || da.room_name) {
-        const rName = da.room_code || da.room_name;
-        const rRes = await client.query(
-          `SELECT id FROM ${s}.rooms WHERE lower(code)=lower($1) OR lower(name)=lower($1) LIMIT 1`, [rName]);
-        roomId = rRes.rows[0]?.id ?? null;
-      }
-
-      await client.query(`
-        INSERT INTO ${s}.timetable_activities
-          (source_kind, import_batch, week_pattern, day_of_week, period_id, year_group,
-           subject_id, teacher_id, room_id, teacher_name, subject_name, room_code, pupil_count)
-        VALUES ('generated',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-      `, [
-        batchId, da.week_pattern, da.day_of_week, periodId, da.year_group,
-        subjectId, teacherId, roomId,
-        da.teacher_name, da.subject_name, da.room_code, da.pupil_count,
-      ]);
-      inserted++;
-    }
-
-    await client.query(
-      `UPDATE ${s}.timetable_drafts SET status='accepted', updated_at=NOW() WHERE id=$1`, [draftId]);
+    const { rows } = await client.query(`SELECT * FROM ${schema()}.timetable_drafts WHERE id=$1 FOR UPDATE`, [req.params.id]);
+    if (!rows[0]) throw Object.assign(new Error('Draft not found'), { status: 404 });
+    const answer = await work(client, rows[0], req);
     await client.query('COMMIT');
-
-    notify(`Timetable accepted for "${draft.name}" — ${inserted} periods are now live.`);
-
-    res.json({ ok: true, inserted, batch_id: batchId });
+    res.json({ ok: true, ...answer });
   } catch (e) {
-    await client.query('ROLLBACK');
-    res.status(500).json({ error: e.message });
+    await client.query('ROLLBACK').catch(() => {});
+    res.status(e.status || 500).json({ error: e.message });
   } finally {
     client.release();
   }
-});
+};
+
+router.post('/drafts/:id/accept', requireRole('manager', 'deputy_manager', 'headteacher', 'deputy_headteacher'), inOneGo(async (client, draft, req) => {
+  if (!['generated', 'infeasible'].includes(draft.status)) throw Object.assign(new Error('This draft has no finished timetable to accept.'), { status: 409 });
+  if (draft.status === 'infeasible' && !(req.body || {}).partial) throw Object.assign(new Error('Some lessons are not placed yet.'), { status: 409 });
+  const done = await accept(client, schema(), draft);
+  await client.query(`UPDATE ${schema()}.timetable_drafts SET status='replaced', undo=NULL WHERE status='accepted' AND id<>$1`, [draft.id]);
+  return done;
+}));
+
+router.post('/drafts/:id/put-back', requireRole('manager', 'deputy_manager', 'headteacher', 'deputy_headteacher'), inOneGo(async (client, draft) => {
+  if (draft.status !== 'accepted') throw Object.assign(new Error('This is not the timetable in use.'), { status: 409 });
+  return putBack(client, schema(), draft);
+}));
 
 // ── Reject / reset draft result ───────────────────────────────────────────────
 

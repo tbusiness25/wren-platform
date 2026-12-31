@@ -45,7 +45,7 @@ app.use(express.json({ limit: '20mb' }));
 const _jwt = require('jsonwebtoken');
 const PARENT_DENY = new Set([
   'staff','staff-analytics','children','observations','incidents','attendance','sleep',
-  'medicine','safeguarding','safeguarding-ext','sen','cpd','supervisions','performance',
+  'medicine','safeguarding','safeguarding-ext','sen','cpd','ect','supervisions','performance',
   'toil','rota','clockin','enquiries','contacts','repairs','kitchen','absence','outings',
   'risk-assessments','coshh','fire-safety','compliance-events','regulatory','inspection',
   'audit','admin','cockpit','finance','invoices','payments-admin','open-banking','newsletter',
@@ -411,6 +411,7 @@ try { app.use('/api/exclusions', require('../../src/routes/exclusions-primary'))
 
 // CTF import/export
 try { app.use('/api/ctf', require('../../src/routes/ctf-primary')); } catch(e) {}
+try { app.use('/api/ect', require('../../src/routes/ect')); } catch(e) { console.error('mount ect:', e.message); } // 31 Dec 2026: early career teachers
 
 // Parent portal auth + data
 try {

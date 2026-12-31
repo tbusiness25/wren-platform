@@ -58,13 +58,7 @@
     <!-- SUMMARY -->
     <div class="wren-tab-panel" role="tabpanel" id="panel-dashboard-summary" data-tab="summary" aria-labelledby="tab-dashboard-summary" hidden>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
-        <h2 class="page-title" style="font-size:1.05rem;margin:0">Period Summary</h2>
-        <select id="dash-summary-period" style="background:var(--c-surface-solid);border:1px solid var(--c-border);color:var(--c-text);border-radius:8px;padding:6px 10px;font-size:.78rem">
-          <option value="today">Today</option>
-          <option value="week" selected>This week</option>
-          <option value="month">This month</option>
-          <option value="term">This term</option>
-        </select>
+        <h2 class="page-title" style="font-size:1.05rem;margin:0">Summary, right now</h2>
       </div>
       <div id="dash-summary-content">
         <div class="tab-skeleton"><div class="tab-skeleton-grid"><div class="tab-sk-card"></div><div class="tab-sk-card"></div><div class="tab-sk-card"></div><div class="tab-sk-card"></div></div></div>
@@ -80,7 +74,6 @@
 //  has its own section in the Operations nav.)
 document.addEventListener('wren:ready', function() {
   document.getElementById('dash-alerts-refresh-btn')?.addEventListener('click', dashAlertsLoad);
-  document.getElementById('dash-summary-period')?.addEventListener('change', dashSummaryLoad);
   // Delegation for alert link items
   document.getElementById('dash-alerts-content')?.addEventListener('click', function(e) {
     const el = e.target.closest('[data-action="nav-alert"]');
@@ -205,26 +198,24 @@ async function dashSummaryLoad() {
   const el=document.getElementById('dash-summary-content');
   if(!el) return;
   el.innerHTML='<div class="tab-skeleton"><div class="tab-skeleton-grid"><div class="tab-sk-card"></div><div class="tab-sk-card"></div><div class="tab-sk-card"></div><div class="tab-sk-card"></div></div></div>';
-  const period=document.getElementById('dash-summary-period')?.value||'week';
   try {
-    const [overview, invoices] = await Promise.all([
-      Wren.api('/api/admin/overview').catch(()=>null),
-      Wren.api('/api/finance/invoices?limit=1&summary=1').catch(()=>null),
-    ]);
+    // 30 Dec 2026: these used to ask for names /api/admin/overview never sends, so every box showed a dash. A box with nothing behind it is left out.
+    const o = await Wren.api('/api/admin/overview'), st = o.stats || {}, dbs = (o.dbs_expiring || []).length;
+    const pounds = n => '£' + Number(n).toLocaleString('en-GB', {maximumFractionDigits: 0});
     const kpis=[
-      {label:'Total children', value:overview?.total_children??'—', color:'blue'},
-      {label:'Enrolment capacity', value:overview?.capacity_pct!=null?overview.capacity_pct+'%':'—', color:'orange'},
-      {label:'Staff (active)', value:overview?.total_staff??'—', color:'green'},
-      {label:'Avg attendance', value:overview?.attendance_rate!=null?overview.attendance_rate+'%':'—', color:'blue'},
-      {label:'Open enquiries', value:overview?.open_enquiries??'—', color:'orange'},
-      {label:'Awaiting DBS renewal', value:overview?.dbs_expiring_soon??'—', color:overview?.dbs_expiring_soon>0?'red':'green'},
-      {label:'Overdue invoices', value:overview?.overdue_invoices??'—', color:overview?.overdue_invoices>0?'red':'green'},
-      {label:'Safeguarding open', value:overview?.open_safeguarding??'—', color:overview?.open_safeguarding>0?'red':'green'},
-    ];
+      {label:'Children on roll', value:st.enrolled, color:'blue'},
+      {label:'In today', value:st.present, color:'blue'},
+      {label:'Active staff', value:o.staff, color:'green'},
+      {label:'Absence requests waiting', value:st.pending_absences, color:st.pending_absences>0?'orange':'green'},
+      {label:'New enquiries this week', value:o.new_enquiries?.count, color:'orange'},
+      {label:'DBS renewals due', value:dbs, color:dbs>0?'red':'green'},
+      {label:'Unpaid invoices', value:st.outstanding_invoices>0?pounds(st.outstanding_invoices):null, color:'orange'},
+      {label:'New safeguarding concerns', value:st.open_safeguarding, color:st.open_safeguarding>0?'red':'green'},
+    ].filter(k => k.value != null);
     el.innerHTML=`<div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));margin-bottom:20px">
       ${kpis.map(k=>`<div class="stat-card ${k.color}"><div class="stat-label">${k.label}</div><div class="stat-value">${k.value}</div></div>`).join('')}
     </div>
-    ${overview?.notes?`<div class="card"><div class="card-title" style="margin-bottom:8px">📝 Notes</div><p style="font-size:.85rem;color:var(--c-text)">${overview.notes}</p></div>`:''}`;
+    `;
   } catch(e) {
     el.innerHTML=`<div class="tab-coming-soon"><div class="coming-icon">📊</div><h3>Summary</h3><p>${e.message}</p></div>`;
   }

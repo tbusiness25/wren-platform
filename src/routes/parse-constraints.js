@@ -86,7 +86,7 @@ router.post(
       const offline = /unreachable|timeout|ECONNREFUSED/i.test(err.message);
       if (offline) {
         return res.status(503).json({
-          error: 'AI parser unavailable — Qwen model offline. Add constraints manually.',
+          error: 'The reader isn’t switched on here. Please add the rules yourself.',
           offline: true,
         });
       }

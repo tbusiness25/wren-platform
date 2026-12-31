@@ -1,5 +1,18 @@
 # Changelog
 
+## 31 December 2026
+
+**Secondary**
+- Wren makes its own timetable (`src/lib/timetabler/`). It fills itself in from the staff, rooms, classes and subjects already in Wren, says in plain words what will not fit, keeps drafts, and can put the old timetable back. A second check, written separately, makes sure nobody and no room is in two places at once. No other program is needed any more
+
+**Primary and secondary**
+- Early career teachers: the dates for the two years of induction, what is due or late, reviews with the new teacher's own comments, and a record to print. The dates follow the guidance for England as it stood in December 2026. That guidance changes on 1 September 2027
+- Roost offers the school's own classes instead of nursery rooms
+
+**Not finished**
+- The database that comes with this repository is the nursery one. On it, the secondary timetable can be made, checked and kept as a draft, but not put into use: that needs the school's own lesson-period tables, which are not here yet
+- Early career teachers opens for a school. If your database is not named `demo_primary` or `demo_secondary`, add `setting_kind` with the value `school` to the settings table
+
 ## 30 December 2026
 
 **Security (all editions): please update**

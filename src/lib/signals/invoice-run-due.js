@@ -65,6 +65,10 @@ module.exports = {
     }
     if (n > 0) return null;   // started. Silence is the success case.
 
+    // 30 Dec 2026: a place that has never made a monthly invoice isn't late with one. A school was being told so every month.
+    const ever = await db.query('SELECT 1 FROM invoices WHERE period_year IS NOT NULL AND credit_note_for_id IS NULL LIMIT 1');
+    if (!ever.rows.length) return { dormant: true, reason: 'No monthly invoices are made here' };
+
     return {
       fingerprint: U.fingerprint({ period: `${period.y}-${period.m}`, n }),
       headline: `${label} invoices have not been started. ${when} There are 0 invoices for that period.`,

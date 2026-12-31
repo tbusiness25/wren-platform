@@ -223,6 +223,7 @@ try { app.use('/api/payments', require('../../src/routes/payments-parent')); } c
 
 // ── CTF import/export ─────────────────────────────────────────────────────
 try { app.use('/api/ctf', require('../../src/routes/ctf-primary')); } catch(e) { console.error('ctf route:', e.message); }
+try { app.use('/api/ect', require('../../src/routes/ect')); } catch(e) { console.error('mount ect:', e.message); } // 31 Dec 2026: early career teachers
 
 // ── Universal routes — API parity with LADN ───────────────────────────────────
 app.use('/api/audit',              require('../../src/routes/audit'));

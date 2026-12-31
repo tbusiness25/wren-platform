@@ -12,7 +12,7 @@
   <style>
     .tt-grid { display:grid; grid-template-columns: 90px repeat(5,1fr); border:1px solid var(--border); border-radius:8px; overflow:hidden; font-size:13px; }
     .tt-header { background:var(--surface); color:var(--text-muted); font-weight:600; padding:8px 6px; text-align:center; border-bottom:1px solid var(--border); font-size:12px; text-transform:uppercase; letter-spacing:.5px; }
-    .tt-period-label { background:var(--surface); color:var(--text-muted); padding:6px 8px; font-size:11px; font-weight:600; border-bottom:1px solid var(--border); border-right:1px solid var(--border); display:flex; flex-direction:column; justify-content:center; }
+    .tt-period-label { background:var(--surface); color:var(--text-muted); padding:6px 8px; font-size:11px; font-weight:600; border-bottom:1px solid var(--border); border-right:1px solid var(--border); display:flex; flex-direction:column; justify-content:flex-start; }
     .tt-period-label small { font-size:10px; opacity:.7; }
     .tt-cell { padding:5px 6px; border-bottom:1px solid var(--border); border-right:1px solid var(--border); min-height:64px; cursor:pointer; transition:background .15s; position:relative; }
     .tt-cell:hover { background:rgba(74,154,191,.12); }
@@ -55,7 +55,7 @@
     <div style="display:flex;gap:8px">
       <button class="btn btn-secondary" onclick="window.print()">Print</button>
       <button class="btn btn-secondary" id="btn-import" onclick="openImport()">Import CSV</button>
-      <button class="btn btn-primary" id="btn-generate-tt" onclick="window.location='/timetable-generate.html'" style="display:none">Generate</button>
+      <button class="btn btn-primary" id="btn-generate-tt" onclick="window.location='/timetable-generate.html'" style="display:none">Make a timetable</button>
     </div>
   </div>
 
@@ -162,7 +162,6 @@
 
 <script>
 const DAY_NAMES   = ['','Monday','Tuesday','Wednesday','Thursday','Friday'];
-const PERIOD_NUMS = [1,2,4,6,7]; // lesson period_num values (skip break=3, lunch=5, reg=0)
 
 let currentWeek = 1;
 let allActivities = [];
@@ -259,7 +258,9 @@ function renderGrid(activities) {
   // Unique period_nums that appear in this dataset
   const periodNums = [...new Set(activities.map(a => a.period_num).filter(Boolean))].sort((a,b)=>a-b);
   // Use lesson periods only
-  const lessonPeriods = (periodNums.length ? periodNums : [1,2,4,6,7]).filter(n => n !== 3 && n !== 5 && n !== 0);
+  // the school's own day decides which are lessons: break and lunch are not always the third and fifth
+  const own = periods.filter(p => p.week_pattern === currentWeek).map(p => p.period_num);   // break, lunch and registration are already left out of `periods`
+  const lessonPeriods = [...new Set([...own, ...periodNums.filter(n => n > 0)])].sort((a, b) => a - b);
 
   // Group by day + period_num → array of activities
   const grid = {};
@@ -280,7 +281,7 @@ function renderGrid(activities) {
   for (const pNum of lessonPeriods) {
     const periodMeta = periods.find(p => p.period_num === pNum && p.week_pattern === currentWeek);
     const timeStr = periodMeta ? `${periodMeta.start_time?.substring(0,5)}–${periodMeta.end_time?.substring(0,5)}` : '';
-    html += `<div class="tt-period-label">P${pNum}<small>${timeStr}</small></div>`;
+    html += `<div class="tt-period-label">${esc((periodMeta && periodMeta.label) || 'P' + pNum)}<small>${timeStr}</small></div>`;
     for (const d of days) {
       const key = `${d}_${pNum}`;
       const cells = grid[key] || [];

@@ -123,6 +123,7 @@ try { app.use('/api/exclusions', require('../../src/routes/exclusions-primary'))
 
 // Primary-specific: CTF import/export without ladn. schema prefix
 try { app.use('/api/ctf', require('../../src/routes/ctf-primary')); } catch(e) { console.error('ctf-primary route:', e.message); }
+try { app.use('/api/ect', require('../../src/routes/ect')); } catch(e) { console.error('mount ect:', e.message); } // 31 Dec 2026: early career teachers
 
 // Parent portal auth routes (mounted at /api/auth — adds /parent-login, /parent-otp, /parent-otp-verify)
 // Also mounted at /api/parents for data routes (/children, /messages/:id, /invoices/:id, /checkout)

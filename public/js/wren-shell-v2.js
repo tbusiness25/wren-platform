@@ -329,7 +329,7 @@ window.__wrenShellHeaders = function (token, extra) {
           { label: 'Staff',           href: '/staff.html' },
           { label: 'HR',              href: '/hr.html' },
           { label: 'CPD',             href: '/cpd.html' },
-          { label: 'NQT / ECT',       href: '/nqt-ect.html' },
+          { label: 'Early career teachers', href: '/nqt-ect.html' },
           { label: 'Performance Mgmt',href: '/performance.html' },
         ]},
         { icon: '🏫', label: 'Compliance', children: [
@@ -407,6 +407,7 @@ window.__wrenShellHeaders = function (token, extra) {
           { label: 'Staff', href: '/staff.html' },
           { label: 'HR',    href: '/hr.html' },
           { label: 'CPD',   href: '/cpd.html' },
+          { label: 'Early career teachers', href: '/nqt-ect.html' },
         ]},
         { icon: '⚙️', label: 'System', children: [
           { label: 'Profile',            href: '/profile.html' },

@@ -365,7 +365,7 @@
           { label: 'Staff',              href: '/staff.html' },
           { label: 'HR',                 href: '/hr.html' },
           { label: 'CPD',                href: '/cpd.html' },
-          { label: 'NQT / ECT',          href: '/nqt-ect.html' },
+          { label: 'Early career teachers', href: '/nqt-ect.html' },
           { label: 'Performance Mgmt',   href: '/performance.html' },
         ]},
         { icon: '🏫', label: 'Compliance', openByDefault: false, children: [
